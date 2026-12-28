@@ -48,7 +48,7 @@ export default async function QualityPage() {
         <Kpi label="Last run" value={last ? last.status : "never"} sub={last ? `${ago(last.started_at)} · ${last.trigger}` : "no runs yet"} tone={last?.status === "failed" ? "bad" : undefined} />
         <Kpi
           label="Own-call cost"
-          value={mon?.internal_cost_share === null || mon?.internal_cost_share === undefined ? "–" : `${(mon.internal_cost_share * 100).toFixed(1)}%`}
+          value={mon?.internal_cost_share === null || mon?.internal_cost_share === undefined ? "–" : mon.internal_cost_share >= 1 ? `${mon.internal_cost_share.toFixed(1)}×` : `${(mon.internal_cost_share * 100).toFixed(1)}%`}
           sub={mon ? `${usd(mon.internal_shadow_cost_usd)} vs ${usd(mon.external_shadow_cost_usd)} customer, 24h` : "judges and golden runs"}
         />
       </div>

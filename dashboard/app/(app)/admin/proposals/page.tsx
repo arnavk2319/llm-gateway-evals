@@ -15,7 +15,7 @@ const NOTICES: Record<string, string> = {
   invalid: "That request was not valid.",
   unreachable: "The gateway could not be reached.",
 };
-const TONE: Record<string, string> = { ready: "ok", approved: "ok", rejected: "bad", needs_data: "warn" };
+const TONE: Record<string, string> = { ready: "ok", approved: "ok", rejected: "bad", rolled_back: "bad", promoted: "ok", needs_data: "warn" };
 
 function Actions({ version, actions }: { version: number; actions: string[] }) {
   if (actions.length === 0) return null;

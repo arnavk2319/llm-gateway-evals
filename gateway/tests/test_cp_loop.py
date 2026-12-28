@@ -234,6 +234,7 @@ async def test_the_full_staged_rollout_to_promotion(world):
     assert (await loop.registry.get(active, False))["status"] == "retired"
     kinds = [e["event"] for e in (await store.get_state("policy_events"))["events"]]
     assert kinds == ["proposed", "approved", "to_canary", "next_step", "canary_clean", "promoted"]
+    assert (await store.get_state("proposals"))["items"][0]["status"] == "promoted"
 
 
 @pg
@@ -255,6 +256,7 @@ async def test_a_breach_in_the_canary_rolls_back_automatically(world):
     assert (await ps.get(force=True)).version == active
     last = (await store.get_state("policy_events"))["events"][-1]
     assert last["event"] == "rolled_back" and "error rate" in last["detail"]
+    assert (await store.get_state("proposals"))["items"][0]["status"] == "rolled_back"
 
 
 @pg
