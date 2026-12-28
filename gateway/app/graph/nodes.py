@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -218,6 +219,11 @@ def safe_id(value: str | None) -> str | None:
 
 # ---- nodes -----------------------------------------------------------------
 
+def canary_bucket(run_id: str) -> float:
+    """A stable position in [0, 1) for a run, so every request of one run sees the same policy (sticky canary)."""
+    return int(hashlib.sha256(run_id.encode()).hexdigest()[:8], 16) / 0x1_0000_0000
+
+
 def make_nodes(deps: Deps) -> dict[str, Node]:
     def stamped(state: GatewayState, kind: str, severity: str, message: str, **kw: Any) -> LogEvent:
         return LogEvent(source="gateway", kind=kind, severity=severity, message=message,
@@ -260,6 +266,14 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
             "auth_method": "none",
             "environment": deps.settings.environment,
         }
+        # Canary (ADR 0006): a fixed share of runs, chosen by a hash of the run id so a run always sees one policy.
+        # Pinned requests and the gateway's own calls never take part, and the kill switch turns it all off.
+        if update["origin"] == "external" and update["pinned"] is None and not deps.settings.disable_canary:
+            canary = await deps.policy_store.canary()
+            if canary is not None and canary_bucket(update["run_id"]) < canary[1]:
+                policy = canary[0]
+                update.update(policy=policy, policy_version=policy.version, policy_status_served="canary",
+                              deadline=now + policy.retry.deadline_s, retry_budget=policy.retry.max_attempts)
         try:
             principal = await deps.auth.authenticate(h.get("authorization"))
         except AuthError as e:

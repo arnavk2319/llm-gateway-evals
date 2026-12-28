@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     cp_tick_budget_s: float = 240.0  # wall-clock budget of one tick; it stops at a node boundary when spent
     cp_max_spans: int = 500  # spans read per tick
     cp_settle_s: float = 5.0  # newest seconds left alone so in-flight event writes are not skipped
+    # Kill switch: ignore any canary policy and serve everyone the active one (GATEWAY_DISABLE_CANARY=1).
+    disable_canary: bool = False
     cp_golden_calls_per_tick: int = 150  # model calls the golden runner may make in one tick
     # Golden "python" items execute model-written code (sandboxed, see control_plane/golden.py). Off unless you opt in.
     golden_exec_code: bool = False

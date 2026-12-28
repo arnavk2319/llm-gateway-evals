@@ -24,6 +24,7 @@ from .control_plane.api import build_router as build_control_plane_router
 from .control_plane.evaluation import make_eval_nodes
 from .control_plane.graph import CPContext
 from .control_plane.internal import InternalClient
+from .control_plane.loop import PolicyLoop, make_loop_nodes
 from .control_plane.runtime import ControlPlane
 from .control_plane.store import ControlPlaneStore
 from .dashboard_api import build_router as build_dashboard_router
@@ -216,7 +217,8 @@ def create_app(
                 extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
                         "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
             )
-            app.state.rt.control_plane = ControlPlane(ctx, make_eval_nodes(ctx))
+            ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store)
+            app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
         yield
         await client.aclose()
         await sink_.close()

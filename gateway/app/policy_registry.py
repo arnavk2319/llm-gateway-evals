@@ -30,7 +30,7 @@ ADVISORY_LOCK = 727276  # shared with PostgresSink.save_policy
 COLUMNS = (
     "version, status, created_by, source, created_at, activated_at, parent_version, "
     "coalesce(model_count, jsonb_array_length(body->'models')) AS model_count, app_version, release, "
-    "git_branch, notes, external_refs, content_hash"
+    "git_branch, notes, external_refs, content_hash, eval_summary"
 )
 
 
@@ -89,6 +89,7 @@ def shape(row: dict[str, Any], with_body: bool = False) -> dict[str, Any]:
         "notes": row["notes"],
         "externalRefs": row["external_refs"] or {},
         "contentHash": row["content_hash"],
+        "evalSummary": row.get("eval_summary"),
     }
     if with_body:
         out["body"] = row["body"]
@@ -162,6 +163,41 @@ class PolicyRegistry:
                     "UPDATE routing_policy SET status = 'active', activated_at = now() WHERE version = %s", (version,)
                 )
         return "ok"
+
+    async def transition(
+        self, version: int, to: str, *, allowed_from: set[str], summary: dict[str, Any] | None = None
+    ) -> Literal["ok", "not_found", "bad_state", "busy"]:
+        """Move a version between lifecycle states under the same lock as publishing. Only one version may be in
+        shadow or canary at a time ('busy'), and only from the states in `allowed_from`. Going active retires the
+        current active version, as `activate` does."""
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(%s)", (ADVISORY_LOCK,))
+            cur = await conn.execute("SELECT status FROM routing_policy WHERE version = %s", (version,))
+            row = await cur.fetchone()
+            if row is None:
+                return "not_found"
+            if row[0] not in allowed_from:
+                return "bad_state"
+            if to in ("shadow", "canary"):
+                cur = await conn.execute(
+                    "SELECT 1 FROM routing_policy WHERE status IN ('shadow','canary') AND version <> %s", (version,))
+                if await cur.fetchone():
+                    return "busy"
+            if to == "active":
+                await conn.execute("UPDATE routing_policy SET status = 'retired' WHERE status = 'active'")
+            await conn.execute(
+                "UPDATE routing_policy SET status = %s, eval_summary = coalesce(eval_summary, '{}'::jsonb) || %s, "
+                "activated_at = CASE WHEN %s = 'active' THEN now() ELSE activated_at END WHERE version = %s",
+                (to, Jsonb(summary or {}), to, version),
+            )
+        return "ok"
+
+    async def patch_summary(self, version: int, summary: dict[str, Any]) -> None:
+        async with self._pool.connection() as conn:
+            await conn.execute(
+                "UPDATE routing_policy SET eval_summary = coalesce(eval_summary, '{}'::jsonb) || %s WHERE version = %s",
+                (Jsonb(summary), version),
+            )
 
     async def delete(self, version: int) -> Literal["ok", "not_found", "not_deletable"]:
         async with self._pool.connection() as conn, conn.transaction():
