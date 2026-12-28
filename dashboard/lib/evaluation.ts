@@ -85,3 +85,52 @@ export function auditSummary(rows: { verdict: string; n: number }[]): { total: n
   }
   return { total, byVerdict, okShare: total ? (byVerdict.ok ?? 0) / total : null };
 }
+
+// ---- the policy loop ----------------------------------------------------------------------------------
+
+export type Gate = { name: string; passed: boolean | null; detail: string };
+export type Change = { kind: string; target: string; old: number | null; new: number; reason: string };
+export type ReplaySummary = {
+  n: number;
+  savings: number | null;
+  retention: number | null;
+  changed_share: number;
+  savings_ci: number[] | null;
+  retention_ci: number[] | null;
+  insufficient: string[];
+};
+export type Proposal = {
+  version: number | null;
+  status: string;
+  at: string;
+  base_version: number;
+  pending: boolean;
+  changes: Change[];
+  gates: Gate[];
+  replay: ReplaySummary;
+};
+export type Rollout = { version: number; baseline_version: number | null; stage: string; share: number; step: number; stage_started: string; started: string };
+export type PolicyEvent = { at: string; version: number | null; event: string; detail: string; by: string };
+export type Proposals = { proposals: Proposal[]; rollout: Rollout | null; events: PolicyEvent[] };
+
+export const getProposals = () => optional<Proposals>("/evaluation/proposals");
+
+export const PROPOSAL_ACTIONS = ["approve", "reject", "promote", "rollback"] as const;
+export type ProposalAction = (typeof PROPOSAL_ACTIONS)[number];
+export const isProposalAction = (v: unknown): v is ProposalAction => PROPOSAL_ACTIONS.includes(v as ProposalAction);
+
+export const decideProposal = (version: number, action: ProposalAction, reason?: string) =>
+  gwOrStatus<{ ok: boolean }>(`/evaluation/proposals/${version}/${action}`, { method: "POST", body: reason ? { reason } : undefined }, [409, 422]);
+
+/** One line for a stage: "Canary at 5%", "Shadow", "Ready to promote". */
+export function stageLabel(r: Pick<Rollout, "stage" | "share">): string {
+  if (r.stage === "canary") return `Canary at ${Math.round(r.share * 100)}%`;
+  if (r.stage === "ready") return "Ready to promote";
+  return r.stage.charAt(0).toUpperCase() + r.stage.slice(1);
+}
+
+/** Which actions make sense for a version in this state. The gateway still decides; this only hides buttons. */
+export function actionsFor(opts: { status: string; pending?: boolean; rollout: Rollout | null; version: number }): ProposalAction[] {
+  if (opts.rollout && opts.rollout.version === opts.version) return opts.rollout.stage === "ready" ? ["promote", "rollback"] : ["rollback"];
+  return opts.pending ? ["approve", "reject"] : [];
+}
