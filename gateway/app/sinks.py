@@ -214,6 +214,16 @@ class PostgresSink:
                         e.idempotency_key, e.api_key_name, e.api_key_id, e.user_id, ts,
                     ),
                 )
+                if e.content:
+                    c = e.content
+                    await conn.execute(
+                        """INSERT INTO span_content (span_id, user_id, expires_at, messages, reply, tool_calls,
+                                                     redaction, truncated)
+                               VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (span_id) DO NOTHING""",
+                        (e.span_id, e.user_id, datetime.fromtimestamp(c["expires_at"], tz=UTC), Jsonb(c["messages"]),
+                         c.get("reply"), Jsonb(c["tool_calls"]) if c.get("tool_calls") else None,
+                         Jsonb(c.get("redaction") or {}), bool(c.get("truncated"))),
+                    )
                 for a in e.attempts:
                     await conn.execute(
                         """INSERT INTO attempts (span_id, attempt_no, model, provider, outcome_class,
@@ -314,7 +324,8 @@ class PostgresSink:
 
         async with self._pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
             await cur.execute(
-                "SELECT k.*, coalesce(u.disabled, false) AS user_disabled FROM api_keys k "
+                "SELECT k.*, coalesce(u.disabled, false) AS user_disabled, "
+                "coalesce(u.allow_eval_sampling, false) AS allow_eval_sampling FROM api_keys k "
                 "LEFT JOIN users u ON u.id = k.user_id WHERE k.key_hash = %s",
                 (key_hash,),
             )

@@ -255,6 +255,7 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
             "api_key_name": None,
             "api_key_id": None,
             "user_id": None,
+            "eval_sampling": False,
             "allowed_models": None,
             "auth_method": "none",
             "environment": deps.settings.environment,
@@ -269,6 +270,7 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
             update["api_key_name"] = principal.name
             update["api_key_id"] = principal.key_id
             update["user_id"] = principal.user_id
+            update["eval_sampling"] = principal.eval_sampling
         deps.retry_budget.deposit(policy.retry.budget_ratio, policy.retry.budget_burst)
         update["auth_method"] = principal.auth_method
         update["allowed_models"] = principal.allowed_models
