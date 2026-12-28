@@ -20,6 +20,39 @@ An OpenAI-compatible gateway that routes each LLM call to the right model for th
 - **Deploys on Render or Vercel with Neon Postgres.** Runs as a long-lived web service or serverless: events are written before each response returns where needed, concurrent cold starts migrate the schema safely, and Sentry events are flushed before the function is frozen.
 - **Providers.** Ollama, Groq, OpenRouter and any other OpenAI-compatible API, plus a mock provider for local development and tests.
 
+## Self-improving routing: what it does and what it measured
+
+The control plane (`gateway/app/control_plane/`) measures model quality on golden sets and on opted-in, redacted
+traffic, then proposes routing changes. A proposal is replayed offline on real request profiles, must pass explicit
+gates (savings, quality retention, no per-task regression, bounded change), needs a person's approval to start, runs in
+shadow, then a guarded canary (5%, then 25%, sticky by run, with an automatic rollback and a kill switch), and a person
+approves the final promotion. Every transition is in an audit trail on the dashboard (Admin, Policy proposals).
+
+**Benchmark (simulated, not a live result).** `gateway/bench/policy_loop.py` runs the real optimizer, replay, gates
+and router against simulated models whose hidden quality differs from the hand-written policy's priors. Four arms on
+the same 3,000-request sequence; 20 seeds, 4 proposal cycles each; `misspec` is how stale the hand policy is.
+
+| misspec | runs where a policy shipped | shadow-cost cut vs hand policy (95% CI) | quality retention vs hand policy (95% CI) |
+|---|---|---|---|
+| 0.0 (control) | 0 / 20 | 0.0% | 1.000 |
+| 0.2 | 5 / 20 | 1.9% (0.5 to 3.8) | 1.003 (0.999 to 1.010) |
+| 0.3 | 8 / 20 | 8.4% (2.8 to 15.1) | 1.011 (1.002 to 1.021) |
+| 0.4 | 12 / 20 | 13.2% (6.6 to 20.7) | 1.019 (1.008 to 1.032) |
+| 0.5 | 16 / 20 | 18.7% (11.0 to 26.4) | 1.026 (1.014 to 1.038) |
+
+What it shows: the loop finds nothing when the hand policy is right (it does not invent savings), and it saves more
+as the hand policy gets staler, without losing quality. **It did not meet the pre-registered pass mark** (at least 20%
+cost cut with retention bound of at least 0.97): the best mean was 18.7%. Two things to know. The result depends
+on the stated assumption (a stale, too-pessimistic hand policy) and on simulated models, so it is a test of the
+machinery and not a claim about real models; a live run through the gateway is the next step. And the pass mark's
+retention baseline was amended after the first run, from "the strongest model" to "the hand policy": the hand policy
+itself keeps about 70% of the strongest model's quality, so the original wording could never be met. Retention
+against the strongest model is in `gateway/bench/results/policy_loop.json` too.
+
+```bash
+cd gateway && uv run python -m bench.policy_loop --seeds 20
+```
+
 ## Installation
 
 Requirements: Docker, Python 3.11+, [uv](https://docs.astral.sh/uv/), Node 20+.

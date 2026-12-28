@@ -20,3 +20,27 @@ test("audit summary adds verdicts up and reports the share that were fine", () =
   assert.equal(s.okShare, 0.8);
   assert.equal(auditSummary([]).okShare, null);
 });
+
+import { actionsFor, isProposalAction, stageLabel } from "./evaluation.ts";
+
+const rollout = (stage: string, share = 0.05) => ({ version: 7, baseline_version: 3, stage, share, step: 0, stage_started: "", started: "" });
+
+test("stage labels read as plain words", () => {
+  assert.equal(stageLabel(rollout("canary", 0.25)), "Canary at 25%");
+  assert.equal(stageLabel(rollout("shadow", 0)), "Shadow");
+  assert.equal(stageLabel(rollout("ready")), "Ready to promote");
+});
+
+test("only the actions that fit the state are offered", () => {
+  assert.deepEqual(actionsFor({ status: "draft", pending: true, rollout: null, version: 7 }), ["approve", "reject"]);
+  assert.deepEqual(actionsFor({ status: "draft", pending: false, rollout: null, version: 7 }), []);
+  assert.deepEqual(actionsFor({ status: "canary", rollout: rollout("canary"), version: 7 }), ["rollback"]);
+  assert.deepEqual(actionsFor({ status: "canary", rollout: rollout("ready"), version: 7 }), ["promote", "rollback"]);
+  assert.deepEqual(actionsFor({ status: "draft", pending: true, rollout: rollout("canary"), version: 9 }), ["approve", "reject"]);
+});
+
+test("only known actions are accepted", () => {
+  assert.equal(isProposalAction("approve"), true);
+  assert.equal(isProposalAction("delete"), false);
+  assert.equal(isProposalAction(undefined), false);
+});

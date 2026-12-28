@@ -5,6 +5,7 @@ Pure and deterministic (seeded), no numpy. Samples here are tens to thousands of
 
 from __future__ import annotations
 
+import math
 import random
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -53,6 +54,17 @@ def bootstrap_ci(
     n = len(xs)
     means = sorted(mean([xs[rng.randrange(n)] for _ in range(n)]) for _ in range(n_boot))
     return m, percentile(means, alpha / 2), percentile(means, 1 - alpha / 2)
+
+
+def wilson(p: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score interval for a pass rate. Unlike a percentile bootstrap it is never zero-width, so 20 passes out of
+    20 does not look like certainty. Use it for binary scores (golden items)."""
+    if n <= 0:
+        return 0.0, 1.0
+    denom = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / denom
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / denom
+    return max(0.0, centre - half), min(1.0, centre + half)
 
 
 def summarize(xs: Sequence[float], *, min_samples: int = DEFAULT_MIN_SAMPLES, seed: int = 0) -> Cell:

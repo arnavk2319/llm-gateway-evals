@@ -42,6 +42,7 @@ export const GROUPS: NavGroup[] = [
   { id: "admin", label: "Admin", adminOnly: true, items: [
       { href: "/admin/users", label: "Users" },
       { href: "/admin/labels", label: "Judge labels" },
+      { href: "/admin/proposals", label: "Policy proposals" },
     ],
   },
 ];

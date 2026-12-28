@@ -55,7 +55,7 @@ def test_it_never_changes_providers_safety_weights_or_its_own_limits():
     assert not protected_equal(MOCK_POLICY, p.policy)
 
 
-def test_it_lowers_a_tier_floor_only_where_a_cheaper_tier_is_measurably_as_good():
+def test_it_lowers_a_tier_floor_only_where_a_cheaper_tier_is_measurably_as_good_and_never_raises_one():
     d = MOCK_POLICY.model_dump()
     d["task_policies"]["classification"] = {"min_tier": 3}
     d["task_policies"]["code"] = {"min_tier": 1}
@@ -64,7 +64,16 @@ def test_it_lowers_a_tier_floor_only_where_a_cheaper_tier_is_measurably_as_good(
     assert p is not None
     floors = {c.target: (c.old, c.new) for c in p.changes if c.kind == "min_tier"}
     assert floors["classification"] == (3, 2)  # one step at a time
-    assert floors["code"] == (1, 2)  # small is clearly worse on code: raise the floor
+    assert "code" not in floors  # small is clearly worse on code, but raising a floor is not this optimizer's job
+    assert p.policy.task_policy("code").min_tier == 1
+
+
+def test_a_noisy_measurement_that_the_prior_already_explains_changes_nothing():
+    # prior 0.72 for medium; 40 items at 0.75 is entirely consistent with it
+    cells = {("review", "mock/medium"): cell(0.75, n=40)}
+    assert propose(MOCK_POLICY, cells) is None
+    # a perfect score on few items is not certainty either: 20/20 is compatible with a 0.88 prior
+    assert propose(MOCK_POLICY, {("review", "mock/large"): cell(1.0, n=20)}) is None
 
 
 def test_no_data_or_thin_data_proposes_nothing():
