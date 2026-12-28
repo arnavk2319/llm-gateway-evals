@@ -89,6 +89,9 @@ class ControlPlaneStore:
             (key, Jsonb(value)),
         )
 
+    async def delete_state(self, key: str) -> None:
+        await self._exec("DELETE FROM control_plane_state WHERE key = %s", (key,))
+
     # ---- runs ---------------------------------------------------------------------------------------
 
     async def start_run(self, trigger: str) -> int:
@@ -254,6 +257,43 @@ class ControlPlaneStore:
             """SELECT e.evaluator, e.score::float AS score, length(coalesce(c.reply, ''))::float AS len
                FROM eval_scores e JOIN span_content c ON c.span_id = e.span_id
                WHERE e.evaluator LIKE 'judge:%%' AND e.score IS NOT NULL"""
+        )
+
+    # ---- the policy loop ----------------------------------------------------------------------------
+
+    async def replay_traffic(self, *, days: int, limit: int, since: Any = None) -> list[dict[str, Any]]:
+        """Recent external requests with the profile the router saw, newest first, for offline replay and shadow."""
+        return await self._all(
+            """SELECT profile, task_type, model, prompt_tokens, completion_tokens, created_at FROM spans
+               WHERE origin = 'external' AND status = 'ok' AND profile IS NOT NULL AND model IS NOT NULL
+                 AND created_at > coalesce(%s::timestamptz, now() - make_interval(days => %s))
+               ORDER BY created_at DESC LIMIT %s""",
+            (since, days, limit),
+        )
+
+    async def served_stats(self, canary_version: int, since: Any) -> list[dict[str, Any]]:
+        """Per policy status served ('active' or 'canary'): requests, errors, fallbacks, p95 latency, validator quality."""
+        return await self._all(
+            """SELECT s.policy_status_served AS served, count(*)::int AS n,
+                      (count(*) FILTER (WHERE s.status <> 'ok'))::int AS errors,
+                      (count(*) FILTER (WHERE s.fell_back))::int AS fallbacks,
+                      percentile_cont(0.95) WITHIN GROUP (ORDER BY s.latency_ms) AS p95,
+                      (count(v.score))::int AS q_n, avg(v.score)::float AS q_mean
+               FROM spans s LEFT JOIN eval_scores v ON v.span_id = s.span_id AND v.evaluator = 'validator'
+               WHERE s.origin = 'external' AND s.created_at > %s
+                 AND (s.policy_status_served = 'active' OR (s.policy_status_served = 'canary' AND s.policy_version = %s))
+               GROUP BY 1""",
+            (since, canary_version),
+        )
+
+    async def served_cost_by_task(self, canary_version: int, since: Any) -> list[dict[str, Any]]:
+        return await self._all(
+            """SELECT policy_status_served AS served, coalesce(task_type, '(none)') AS task, count(*)::int AS n,
+                      coalesce(avg(shadow_cost_usd), 0)::float AS cost
+               FROM spans WHERE origin = 'external' AND status = 'ok' AND created_at > %s
+                 AND (policy_status_served = 'active' OR (policy_status_served = 'canary' AND policy_version = %s))
+               GROUP BY 1, 2""",
+            (since, canary_version),
         )
 
     # ---- aggregates for analysis ----------------------------------------------------------------------

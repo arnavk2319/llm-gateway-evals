@@ -21,6 +21,7 @@ class EventSink(Protocol):
     async def get_span_model(self, span_id: str) -> tuple[str, str] | None: ...
     async def load_active_policy(self) -> tuple[int, dict[str, Any]] | None: ...
     async def active_policy_origin(self) -> tuple[int, str | None] | None: ...
+    async def load_canary_policy(self) -> tuple[int, dict[str, Any], float] | None: ...
     async def save_policy(
         self, body: dict[str, Any], status: str = "active", created_by: str = "manual",
         parent_version: int | None = None, *, meta: dict[str, Any] | None = None,
@@ -52,6 +53,9 @@ class NullSink:
         return None
 
     async def active_policy_origin(self) -> tuple[int, str | None] | None:
+        return None
+
+    async def load_canary_policy(self) -> tuple[int, dict[str, Any], float] | None:
         return None
 
     async def save_policy(
@@ -275,6 +279,16 @@ class PostgresSink:
             )
             row = await cur.fetchone()
         return (row[0], row[1]) if row else None
+
+    async def load_canary_policy(self) -> tuple[int, dict[str, Any], float] | None:
+        """The version being canaried and the share of requests it serves (0..1), or None."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT version, body, coalesce((eval_summary->>'canary_share')::float, 0) FROM routing_policy "
+                "WHERE status = 'canary' ORDER BY version DESC LIMIT 1"
+            )
+            row = await cur.fetchone()
+        return (row[0], row[1], float(row[2])) if row else None
 
     async def active_policy_origin(self) -> tuple[int, str | None] | None:
         async with self._pool.connection() as conn:

@@ -113,3 +113,15 @@ async def test_labelling_calibrates_the_judge(world):
     q = (await c.get("/dashboard/v1/evaluation/quality", headers=AUTH)).json()
     cal = q["calibration"]
     assert cal and cal[0]["n"] == 12 and cal[0]["kappa"] is not None
+
+
+@pg
+async def test_the_proposal_endpoints_report_state_and_refuse_bad_decisions(world):
+    c, _, _ = world
+    r = (await c.get("/dashboard/v1/evaluation/proposals", headers=AUTH)).json()
+    assert r == {"proposals": [], "rollout": None, "events": []}
+    for action in ("approve", "reject", "promote", "rollback"):
+        res = await c.post(f"/dashboard/v1/evaluation/proposals/999/{action}", headers=AUTH)
+        assert res.status_code == 409, (action, res.text)  # nothing to act on; never a silent success
+    assert (await c.post("/dashboard/v1/evaluation/proposals/1/launch", headers=AUTH)).status_code == 422
+    assert (await c.post("/dashboard/v1/evaluation/proposals/1/approve")).status_code == 401

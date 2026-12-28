@@ -142,6 +142,10 @@ class LabelBody(_Body):
     note: str | None = Field(default=None, max_length=500)
 
 
+class Decision(_Body):
+    reason: str | None = Field(default=None, max_length=300)
+
+
 class PolicyMeta(_Body):
     notes: str | None = Field(default=None, max_length=1000)
     externalRefs: ExternalRefs | None = None  # replaces the whole map when present
@@ -392,6 +396,39 @@ def build_router(settings: Settings) -> APIRouter:
                                                   score=body.score, note=body.note):
             raise _error(404, "no such span")
         return ok({"ok": True}, 201)
+
+    def _loop(request: Request) -> Any:
+        return _cp(request).ctx.extras["loop"]
+
+    @router.get("/evaluation/proposals")
+    async def proposals(request: Request, _: DashboardStore = Depends(authorize)):
+        cp = _cp(request)
+        return ok({
+            "proposals": (await cp.store.get_state("proposals") or {"items": []})["items"],
+            "rollout": await cp.store.get_state("rollout"),
+            "events": list(reversed((await cp.store.get_state("policy_events") or {"events": []})["events"]))[:50],
+        })
+
+    async def _decision(request: Request, version: int, action: str, body: Decision | None) -> JSONResponse:
+        loop = _loop(request)
+        if action == "approve":
+            out = await loop.approve(version, "admin")
+        elif action == "reject":
+            out = await loop.reject(version, "admin")
+        elif action == "promote":
+            out = await loop.promote(version, "admin")
+        else:
+            out = await loop.rollback(version, "admin", (body.reason if body else None) or "rolled back by a person")
+        if out != "ok":
+            raise _error(409, out)
+        return ok({"ok": True})
+
+    @router.post("/evaluation/proposals/{version}/{action}")
+    async def decide_proposal(
+        request: Request, version: Version, action: Literal["approve", "reject", "promote", "rollback"],
+        body: Decision | None = None, _: DashboardStore = Depends(authorize),
+    ):
+        return await _decision(request, version, action, body)
 
     @router.get("/usage/keys")
     async def usage_keys(request: Request, store: DashboardStore = Depends(authorize), hours: Hours = 24, user: Scope = None):
