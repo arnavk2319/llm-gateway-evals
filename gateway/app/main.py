@@ -17,9 +17,16 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from . import observability
+from . import capture, observability
 from .auth import Authenticator, AuthError
 from .config import ENV_FILES, Settings
+from .control_plane.api import build_router as build_control_plane_router
+from .control_plane.evaluation import make_eval_nodes
+from .control_plane.graph import CPContext
+from .control_plane.internal import InternalClient
+from .control_plane.loop import PolicyLoop, make_loop_nodes
+from .control_plane.runtime import ControlPlane
+from .control_plane.store import ControlPlaneStore
 from .dashboard_api import build_router as build_dashboard_router
 from .events import build_log_events, build_span_event
 from .graph.build import build_graph
@@ -48,6 +55,7 @@ class Runtime:
     deps: Deps
     idem: IdempotencyCache = field(default_factory=lambda: IdempotencyCache(300.0, 1000))
     tasks: set[asyncio.Task] = field(default_factory=set)
+    control_plane: ControlPlane | None = None
 
 
 def _usage_from_body(body: dict[str, Any] | None) -> tuple[dict[str, int], int]:
@@ -98,13 +106,13 @@ async def _emit(
 
     try:
         if not rejected:
-            events = [
-                build_span_event(
-                    state, latency_ms=latency_ms, graph_ms=graph_ms, usage=usage,
-                    completion_chars=completion_chars, status=status, error_class=error_class,
-                ),
-                *state.get("internal_spans", []),
-            ]
+            span = build_span_event(
+                state, latency_ms=latency_ms, graph_ms=graph_ms, usage=usage,
+                completion_chars=completion_chars, status=status, error_class=error_class,
+            )
+            if span.status == "ok" and capture.eligible(rt.settings, state):
+                span.content = capture.build_content(rt.settings, state)
+            events = [span, *state.get("internal_spans", [])]
             await rt.sink.write_many(events)
     except Exception as e:
         log.exception("failed to write spans")
@@ -201,6 +209,16 @@ def create_app(
             settings=settings, sink=sink_, policy_store=policy_store, graph=build_graph(deps), deps=deps,
             idem=IdempotencyCache(settings.idempotency_ttl_s, settings.idempotency_max_entries),
         )
+        pool = getattr(sink_, "pool", None)
+        if settings.control_plane_enabled and pool is not None:
+            ctx = CPContext(
+                store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
+                budget_s=settings.cp_tick_budget_s,
+                extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
+                        "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
+            )
+            ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store)
+            app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
         yield
         await client.aclose()
         await sink_.close()
@@ -214,6 +232,9 @@ def create_app(
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
     if settings.dashboard_api_enabled:  # off unless a 32+ character token is configured (ADR 0001)
         app.include_router(build_dashboard_router(settings))
+
+    if settings.control_plane_enabled:  # off unless a 32+ character token is configured (ADR 0002)
+        app.include_router(build_control_plane_router(settings))
 
     @app.get("/healthz")
     async def healthz(request: Request):

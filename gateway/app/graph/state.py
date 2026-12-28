@@ -24,6 +24,7 @@ class GatewayState(TypedDict, total=False):
     api_key_name: str | None
     api_key_id: str | None
     user_id: str | None
+    eval_sampling: bool  # the account opted in to evaluation sampling (ADR 0003)
     idempotency_key: str | None
     task_hint: str | None
     quality_hint: str | None
@@ -36,6 +37,7 @@ class GatewayState(TypedDict, total=False):
     # safety gate
     sensitive: bool  # personal data present, or the caller said so: only eligible providers may see it
     safety_notes: list[str]  # what the gate did, for the x-gateway-safety response header
+    quality_notes: list[str]  # reply checks that failed but did not force a fallback (x-gateway-quality)
 
     # policy
     policy: Policy

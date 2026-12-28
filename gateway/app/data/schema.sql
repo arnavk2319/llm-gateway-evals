@@ -217,3 +217,85 @@ SELECT s.created_at, 'gateway', 'request',
          'node_timings', s.node_timings),
        'span:' || s.span_id, s.user_id
 FROM spans s;
+
+-- ---------------------------------------------------------------------------
+-- Control plane (phase 2; ADR 0002 to 0004). All additive: a gateway running older code keeps booting.
+-- ---------------------------------------------------------------------------
+
+-- Scores are idempotent per (span, evaluator, evaluator_version), so a replayed chunk never duplicates them.
+-- task_type and model are copied from the span so aggregation needs no join. source says where the judged
+-- reply came from: live traffic or a golden-set run.
+ALTER TABLE eval_scores ADD COLUMN IF NOT EXISTS evaluator_version text NOT NULL DEFAULT '';
+ALTER TABLE eval_scores ADD COLUMN IF NOT EXISTS task_type         text;
+ALTER TABLE eval_scores ADD COLUMN IF NOT EXISTS model             text;
+ALTER TABLE eval_scores ADD COLUMN IF NOT EXISTS source            text NOT NULL DEFAULT 'traffic';  -- traffic | golden
+ALTER TABLE eval_scores ADD COLUMN IF NOT EXISTS item_id           text;                             -- golden item
+ALTER TABLE eval_scores ADD COLUMN IF NOT EXISTS dataset_version   text;
+ALTER TABLE eval_scores ADD COLUMN IF NOT EXISTS split             text;                             -- train | heldout
+CREATE UNIQUE INDEX IF NOT EXISTS eval_scores_unique_idx ON eval_scores (span_id, evaluator, evaluator_version);
+CREATE INDEX IF NOT EXISTS eval_scores_agg_idx ON eval_scores (task_type, model, evaluator, evaluator_version);
+
+-- Small key/value state for the control plane: the spans watermark, the run lease, and so on.
+CREATE TABLE IF NOT EXISTS control_plane_state (
+  key         text PRIMARY KEY,
+  value       jsonb NOT NULL,
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- One row per tick, for the dashboard (status, lag, last error) and for resuming an unfinished run.
+CREATE TABLE IF NOT EXISTS control_plane_runs (
+  id           bigserial PRIMARY KEY,
+  trigger      text NOT NULL DEFAULT 'cron',          -- cron | manual
+  status       text NOT NULL DEFAULT 'running' CHECK (status IN ('running','completed','partial','failed')),
+  started_at   timestamptz NOT NULL DEFAULT now(),
+  finished_at  timestamptz,
+  nodes_done   text[] NOT NULL DEFAULT '{}',
+  stats        jsonb NOT NULL DEFAULT '{}'::jsonb,
+  error        text
+);
+CREATE INDEX IF NOT EXISTS control_plane_runs_started_idx ON control_plane_runs (started_at DESC);
+
+-- Captured prompts and replies for evaluation (ADR 0003). Off by default, sampled, redacted, short-lived,
+-- never read by the user-facing dashboard API.
+CREATE TABLE IF NOT EXISTS span_content (
+  span_id      text PRIMARY KEY REFERENCES spans(span_id) ON DELETE CASCADE,
+  user_id      text,
+  captured_at  timestamptz NOT NULL DEFAULT now(),
+  expires_at   timestamptz NOT NULL,
+  messages     jsonb NOT NULL,
+  reply        text,
+  tool_calls   jsonb,
+  redaction    jsonb NOT NULL DEFAULT '{}'::jsonb,    -- kinds and counts only
+  truncated    boolean NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS span_content_expiry_idx ON span_content (expires_at);
+CREATE INDEX IF NOT EXISTS span_content_user_idx ON span_content (user_id);
+
+-- A user's consent to have their requests sampled for evaluation. Default off.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_eval_sampling boolean NOT NULL DEFAULT false;
+
+-- Human labels used to calibrate the LLM judges (ADR 0004). A label is for a captured span or a golden item.
+CREATE TABLE IF NOT EXISTS human_labels (
+  id         bigserial PRIMARY KEY,
+  span_id    text REFERENCES spans(span_id) ON DELETE CASCADE,
+  item_id    text,
+  task_type  text NOT NULL,
+  rater      text NOT NULL,
+  score      integer NOT NULL CHECK (score BETWEEN 1 AND 5),
+  note       text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (span_id IS NOT NULL OR item_id IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS human_labels_span_idx ON human_labels (span_id, rater) WHERE span_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS human_labels_item_idx ON human_labels (item_id, rater) WHERE item_id IS NOT NULL;
+
+-- Agreement of each judge version with the human labels. A judge below the floor may not gate a policy.
+CREATE TABLE IF NOT EXISTS judge_calibration (
+  evaluator    text NOT NULL,
+  version      text NOT NULL,
+  n            integer NOT NULL,
+  kappa        real,
+  spearman     real,
+  computed_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (evaluator, version)
+);

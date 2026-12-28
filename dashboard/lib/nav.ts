@@ -27,8 +27,8 @@ export const GROUPS: NavGroup[] = [
     id: "evaluate",
     label: "Evaluate",
     items: [
-      { href: "/evaluate/quality", label: "Quality scores", soon: true },
-      { href: "/evaluate/regret", label: "Cost regret", soon: true },
+      { href: "/evaluate/quality", label: "Quality scores" },
+      { href: "/evaluate/regret", label: "Cost regret" },
     ],
   },
   {
@@ -36,10 +36,15 @@ export const GROUPS: NavGroup[] = [
     label: "Access",
     items: [
       { href: "/access/keys", label: "API keys" },
-      { href: "/access/usage", label: "Usage by key", soon: true },
+      { href: "/access/usage", label: "Usage by key" },
     ],
   },
-  { id: "admin", label: "Admin", adminOnly: true, items: [{ href: "/admin/users", label: "Users" }] },
+  { id: "admin", label: "Admin", adminOnly: true, items: [
+      { href: "/admin/users", label: "Users" },
+      { href: "/admin/labels", label: "Judge labels" },
+      { href: "/admin/proposals", label: "Policy proposals" },
+    ],
+  },
 ];
 
 export const isActive = (pathname: string, href: string) => pathname === href || pathname.startsWith(href + "/");

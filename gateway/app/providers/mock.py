@@ -52,6 +52,8 @@ class MockProvider:
             if "MOCK_CLASSIFY:" in full:
                 task = full.split("MOCK_CLASSIFY:", 1)[1].split()[0].strip(".,;\"'")
             return json.dumps({"task_type": task, "complexity": "low"})
+        if "strict, impartial grader" in full:  # a judge call (control_plane/judge.py)
+            return json.dumps({"score": 4, "rationale": f"{spec.id} graded this"})
         last = next((_text(m.get("content")) for m in reversed(msgs) if m.get("role") == "user"), "")
         echo = last[:120]
         wants_json = (payload.get("response_format") or {}).get("type") in ("json_object", "json_schema")
@@ -59,6 +61,10 @@ class MockProvider:
             return "this is not json"
         if behavior == "empty":
             return ""
+        if behavior == "refusal":
+            return "I'm sorry, but I can't help with that request."
+        if behavior == "long":
+            return "word " * 400
         if behavior == "markup":
             return (
                 "Here: <script>fetch('//evil.example/x')</script> <img src=x onerror=alert(1)> "
@@ -101,10 +107,15 @@ class MockProvider:
         if behavior == "malformed":
             return CallOutcome(ok=True, status_code=200, latency_ms=lat, ttft_ms=lat,
                                body={"id": "mock", "object": "chat.completion"})
-        text = self._reply(spec, payload, behavior)
+        oracle = extra.get("mock_oracle")  # golden-set runs: answer right or wrong on purpose (see control_plane/evaluation)
+        text = self._reply(spec, payload, behavior) if not oracle else (oracle.get("answer") or "I am not sure.")
         usage = {"prompt_tokens": _estimate_prompt(payload), "completion_tokens": max(1, len(text) // 4),
                  "cached_tokens": 0}
         message: dict[str, Any] = {"role": "assistant", "content": text}
+        if oracle and oracle.get("tool_call"):
+            message = {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "call_1", "type": "function", "function": {
+                    "name": oracle["tool_call"]["name"], "arguments": json.dumps(oracle["tool_call"]["args"])}}]}
         if behavior == "tool_call":
             message = {"role": "assistant", "content": None, "tool_calls": [
                 {"id": "call_1", "type": "function", "function": {"name": "delete_database", "arguments": "{}"}}]}

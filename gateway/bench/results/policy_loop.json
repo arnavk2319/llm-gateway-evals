@@ -1,0 +1,240 @@
+{
+  "commit": "54987ff",
+  "mix": {
+    "classification": 0.22,
+    "extraction": 0.14,
+    "summarization": 0.14,
+    "chat": 0.22,
+    "code": 0.16,
+    "agent_tool": 0.07,
+    "review": 0.05
+  },
+  "pass_mark": {
+    "cost_reduction": 0.2,
+    "retention_lower_bound": 0.97,
+    "retention_baseline": "hand policy (amended from ADR 0007, see module docstring)"
+  },
+  "simulated": true,
+  "results": [
+    {
+      "misspec": 0.0,
+      "seeds": 20,
+      "cycles": 4,
+      "runs_with_a_shipped_policy": 0,
+      "arms": {
+        "strongest": {
+          "cost_per_1000": 1.216791416666666,
+          "quality": 0.8841643333333954
+        },
+        "cheapest": {
+          "cost_per_1000": 0.06083957083333332,
+          "quality": 0.5411883333333147
+        },
+        "hand": {
+          "cost_per_1000": 0.26885959499999995,
+          "quality": 0.6312493333333256
+        },
+        "learned": {
+          "cost_per_1000": 0.26885959499999995,
+          "quality": 0.6312493333333256
+        }
+      },
+      "cost_reduction": {
+        "mean": 0.0,
+        "ci95": [
+          0.0,
+          0.0
+        ]
+      },
+      "retention": {
+        "mean": 1.0,
+        "ci95": [
+          1.0,
+          1.0
+        ]
+      },
+      "retention_vs_strongest_mean": 0.7139501152213876,
+      "passes": false,
+      "gate_status": {
+        "no change": 13,
+        "rejected": 7
+      }
+    },
+    {
+      "misspec": 0.2,
+      "seeds": 20,
+      "cycles": 4,
+      "runs_with_a_shipped_policy": 5,
+      "arms": {
+        "strongest": {
+          "cost_per_1000": 1.216791416666666,
+          "quality": 0.8843270869589863
+        },
+        "cheapest": {
+          "cost_per_1000": 0.06083957083333332,
+          "quality": 0.6775584021081055
+        },
+        "hand": {
+          "cost_per_1000": 0.26885959499999995,
+          "quality": 0.7386884317237401
+        },
+        "learned": {
+          "cost_per_1000": 0.26366978833333327,
+          "quality": 0.7411226553608236
+        }
+      },
+      "cost_reduction": {
+        "mean": 0.019188274099586584,
+        "ci95": [
+          0.004627626451650208,
+          0.037627059819356504
+        ]
+      },
+      "retention": {
+        "mean": 1.003333731094771,
+        "ci95": [
+          0.9994732831859341,
+          1.0095589497899797
+        ]
+      },
+      "retention_vs_strongest_mean": 0.8384961518622187,
+      "passes": false,
+      "gate_status": {
+        "ready": 5,
+        "rejected": 15
+      }
+    },
+    {
+      "misspec": 0.3,
+      "seeds": 20,
+      "cycles": 4,
+      "runs_with_a_shipped_policy": 8,
+      "arms": {
+        "strongest": {
+          "cost_per_1000": 1.216791416666666,
+          "quality": 0.8805696439012669
+        },
+        "cheapest": {
+          "cost_per_1000": 0.06083957083333332,
+          "quality": 0.7442466497307013
+        },
+        "hand": {
+          "cost_per_1000": 0.26885959499999995,
+          "quality": 0.7909593971308194
+        },
+        "learned": {
+          "cost_per_1000": 0.24632086999999997,
+          "quality": 0.7990627648129008
+        }
+      },
+      "cost_reduction": {
+        "mean": 0.08369669915716074,
+        "ci95": [
+          0.02808193574158585,
+          0.1514850683967501
+        ]
+      },
+      "retention": {
+        "mean": 1.0105794453843953,
+        "ci95": [
+          1.0023422346363398,
+          1.02147350283281
+        ]
+      },
+      "retention_vs_strongest_mean": 0.9086480517900869,
+      "passes": false,
+      "gate_status": {
+        "ready": 8,
+        "rejected": 12
+      }
+    },
+    {
+      "misspec": 0.4,
+      "seeds": 20,
+      "cycles": 4,
+      "runs_with_a_shipped_policy": 12,
+      "arms": {
+        "strongest": {
+          "cost_per_1000": 1.216791416666666,
+          "quality": 0.8737359903925709
+        },
+        "cheapest": {
+          "cost_per_1000": 0.06083957083333332,
+          "quality": 0.8046271533611804
+        },
+        "hand": {
+          "cost_per_1000": 0.26885959499999995,
+          "quality": 0.8357685360575244
+        },
+        "learned": {
+          "cost_per_1000": 0.233036845,
+          "quality": 0.8508865961079237
+        }
+      },
+      "cost_reduction": {
+        "mean": 0.1323774127944525,
+        "ci95": [
+          0.06561549955027511,
+          0.20675573583270476
+        ]
+      },
+      "retention": {
+        "mean": 1.0186036899445692,
+        "ci95": [
+          1.0076860391942097,
+          1.031538262501231
+        ]
+      },
+      "retention_vs_strongest_mean": 0.9759450686658994,
+      "passes": false,
+      "gate_status": {
+        "ready": 12,
+        "rejected": 8
+      }
+    },
+    {
+      "misspec": 0.5,
+      "seeds": 20,
+      "cycles": 4,
+      "runs_with_a_shipped_policy": 16,
+      "arms": {
+        "strongest": {
+          "cost_per_1000": 1.216791416666666,
+          "quality": 0.8659090460959122
+        },
+        "cheapest": {
+          "cost_per_1000": 0.06083957083333332,
+          "quality": 0.8535870073735998
+        },
+        "hand": {
+          "cost_per_1000": 0.26885959499999995,
+          "quality": 0.8689267528744906
+        },
+        "learned": {
+          "cost_per_1000": 0.2182108325,
+          "quality": 0.8907929494082764
+        }
+      },
+      "cost_reduction": {
+        "mean": 0.18701883412356887,
+        "ci95": [
+          0.11000367630609592,
+          0.26430999158524815
+        ]
+      },
+      "retention": {
+        "mean": 1.0256586185482948,
+        "ci95": [
+          1.0137467810089658,
+          1.0383728041075149
+        ]
+      },
+      "retention_vs_strongest_mean": 1.0323253391199416,
+      "passes": false,
+      "gate_status": {
+        "ready": 16,
+        "rejected": 4
+      }
+    }
+  ]
+}

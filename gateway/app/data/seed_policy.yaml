@@ -9,10 +9,12 @@ status: active
 providers:
   mock:
     kind: mock
+    judge_ok: true
     disabled_if_env: [GATEWAY_DISABLE_MOCK]
   ollama:
     kind: openai_compat
     base_url: http://localhost:11434/v1
+    judge_ok: true   # local: nothing leaves the machine
     requires_env: [OLLAMA_ENABLED]
   groq:
     # Free-tier limits (30 requests and about 8,000 tokens per minute for gpt-oss; raise these on a paid plan). The
@@ -222,3 +224,12 @@ llm_classify:
   threshold: 0.7
   model: mock/small
   timeout_s: 3
+
+# How the control plane measures quality (ADR 0004). Judges see user-contributed content only on providers marked
+# judge_ok; golden sets and the gateway's own calls may use any provider.
+evaluation:
+  min_samples: 30
+  max_judge_calls_per_tick: 40
+  golden_repeats: 2
+  golden_interval_hours: 24
+  kappa_floor: 0.5

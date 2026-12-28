@@ -105,8 +105,8 @@ class DashboardStore:
 
     async def find_active_by_id(self, user_id: str) -> dict[str, Any] | None:
         r = await self._one(
-            "SELECT id, email, role, email_verified_at IS NOT NULL AS verified, password_changed_at "
-            "FROM users WHERE id = %s AND NOT disabled",
+            "SELECT id, email, role, email_verified_at IS NOT NULL AS verified, password_changed_at, "
+            "allow_eval_sampling FROM users WHERE id = %s AND NOT disabled",
             [user_id],
         )
         if not r:
@@ -114,7 +114,17 @@ class DashboardStore:
         return {
             "id": r["id"], "email": r["email"], "role": self._admins.effective_role(r["role"], r["email"]),
             "verified": r["verified"], "passwordChangedAt": int(r["password_changed_at"].timestamp() * 1000),
+            "evalSampling": bool(r["allow_eval_sampling"]),
         }
+
+    async def set_eval_sampling(self, user_id: str, enabled: bool) -> bool:
+        """Consent to have this account's requests sampled for evaluation (ADR 0003). Default off."""
+        rows = await self._all(
+            "UPDATE users SET allow_eval_sampling = %s WHERE id = %s AND NOT disabled RETURNING id", [enabled, user_id]
+        )
+        if rows and not enabled:  # withdrawing consent also removes what was already captured
+            await self._all("DELETE FROM span_content WHERE user_id = %s RETURNING span_id", [user_id])
+        return bool(rows)
 
     async def create_user(
         self, email: str, password_hash: str, admin_invite: bool, verified: bool
@@ -463,6 +473,25 @@ class DashboardStore:
             "message": r["message"], "tags": r["tags"] or {}, "runId": r["run_id"], "spanId": r["span_id"],
             "fingerprint": r["fingerprint"], "payload": r["payload"],
         }
+
+    async def key_usage(self, hours: int, user_id: str | None) -> list[dict[str, Any]]:
+        """Per API key: calls, errors, cost, latency and rate-limit headroom over a window, including unused keys."""
+        rows = await self._all(
+            """SELECT k.id, k.name, k.key_prefix, k.status, k.rate_limit_per_min, k.last_used_at, k.created_at,
+                      count(s.span_id)::int AS requests,
+                      (count(s.span_id) FILTER (WHERE s.status <> 'ok'))::int AS errors,
+                      coalesce(sum(s.cost_usd), 0)::float AS cost,
+                      coalesce(sum(s.shadow_cost_usd), 0)::float AS shadow,
+                      coalesce(sum(coalesce(s.prompt_tokens, 0) + coalesce(s.completion_tokens, 0)), 0)::float AS tokens,
+                      percentile_cont(0.95) WITHIN GROUP (ORDER BY s.latency_ms) AS p95
+               FROM api_keys k
+               LEFT JOIN spans s ON s.api_key_id = k.id AND s.origin = 'external'
+                    AND s.created_at > now() - make_interval(hours => %s)
+               WHERE (%s::text IS NULL OR k.user_id = %s)
+               GROUP BY k.id ORDER BY requests DESC, k.created_at DESC""",
+            (hours, user_id, user_id),
+        )
+        return [{**r, "last_used_at": iso(r["last_used_at"]), "created_at": iso(r["created_at"])} for r in rows]
 
     async def search_logs(self, f: dict[str, Any], user_id: str | None, limit: int) -> list[dict[str, Any]]:
         where, params = self._log_where(f, user_id)

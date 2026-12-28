@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -13,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from ..auth import Authenticator, AuthError
+from ..checks import failed_enforced, reply_text, requested_schema, run_checks
 from ..config import Settings
 from ..events import LogEvent, SpanEvent
 from ..lineage import Lineage
@@ -95,6 +97,8 @@ def _headers(state: GatewayState) -> dict[str, str]:
     if sel:
         h["x-gateway-model"] = sel.primary.id
         h["x-gateway-route-reason"] = sel.reason.encode("ascii", "replace").decode()[:300]
+    if state.get("quality_notes"):
+        h["x-gateway-quality"] = ";".join(state["quality_notes"])[:200]
     if state.get("safety_notes"):
         h["x-gateway-safety"] = ";".join(state["safety_notes"])[:200]
     return h
@@ -152,6 +156,20 @@ def _check_output(state: GatewayState, o: CallOutcome, notes: list[str]) -> str:
     return "ok"
 
 
+def _check_quality(state: GatewayState, o: CallOutcome, notes: list[str]) -> str:
+    """Policy-configurable reply checks (non-streamed replies). Enforced failures make the reply unacceptable so the
+    request falls back; observed ones are recorded for the control plane and the response header."""
+    rules = state["policy"].quality_checks
+    if not rules.enabled:
+        return "ok"
+    text, calls = reply_text(o.body)
+    prof = state["task_profile"]
+    results = run_checks(text, calls, rules, needs_json=prof.needs_json,
+                         schema=requested_schema(state["request"].response_format))
+    notes.extend(f"{r.name}:{'pass' if r.passed else 'fail'}" for r in results if not r.passed)
+    return "validator_failed" if failed_enforced(results) else "ok"
+
+
 # ---- conditional edge functions (pure) ------------------------------------
 
 def c_valid(state: GatewayState) -> str:
@@ -201,6 +219,11 @@ def safe_id(value: str | None) -> str | None:
 
 # ---- nodes -----------------------------------------------------------------
 
+def canary_bucket(run_id: str) -> float:
+    """A stable position in [0, 1) for a run, so every request of one run sees the same policy (sticky canary)."""
+    return int(hashlib.sha256(run_id.encode()).hexdigest()[:8], 16) / 0x1_0000_0000
+
+
 def make_nodes(deps: Deps) -> dict[str, Node]:
     def stamped(state: GatewayState, kind: str, severity: str, message: str, **kw: Any) -> LogEvent:
         return LogEvent(source="gateway", kind=kind, severity=severity, message=message,
@@ -238,10 +261,19 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
             "api_key_name": None,
             "api_key_id": None,
             "user_id": None,
+            "eval_sampling": False,
             "allowed_models": None,
             "auth_method": "none",
             "environment": deps.settings.environment,
         }
+        # Canary (ADR 0006): a fixed share of runs, chosen by a hash of the run id so a run always sees one policy.
+        # Pinned requests and the gateway's own calls never take part, and the kill switch turns it all off.
+        if update["origin"] == "external" and update["pinned"] is None and not deps.settings.disable_canary:
+            canary = await deps.policy_store.canary()
+            if canary is not None and canary_bucket(update["run_id"]) < canary[1]:
+                policy = canary[0]
+                update.update(policy=policy, policy_version=policy.version, policy_status_served="canary",
+                              deadline=now + policy.retry.deadline_s, retry_budget=policy.retry.max_attempts)
         try:
             principal = await deps.auth.authenticate(h.get("authorization"))
         except AuthError as e:
@@ -252,6 +284,7 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
             update["api_key_name"] = principal.name
             update["api_key_id"] = principal.key_id
             update["user_id"] = principal.user_id
+            update["eval_sampling"] = principal.eval_sampling
         deps.retry_budget.deposit(policy.retry.budget_ratio, policy.retry.budget_burst)
         update["auth_method"] = principal.auth_method
         update["allowed_models"] = principal.allowed_models
@@ -533,10 +566,13 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
         sel = state["selected_route"].primary
         cls = "ok" if o.ok else (o.error_class or "internal")
         out_notes: list[str] = []
+        quality_notes: list[str] = []
         if o.ok and not state["request"].stream:
             cls = _validate(state, o)
             if cls == "ok":
                 cls = _check_output(state, o, out_notes)
+            if cls == "ok":
+                cls = _check_quality(state, o, quality_notes)
         prev = state["attempts"][-1]["outcome_class"] if state["attempts"] else None
         attempt = {
             "attempt_no": len(state["attempts"]) + 1,
@@ -566,9 +602,13 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
         if out_notes:
             new_logs.append(stamped(state, "output_guard", "warn", "safety gate acted on the reply: " + ", ".join(out_notes),
                                     tags={"model": sel.id, "provider": sel.provider}))
+        if quality_notes:
+            new_logs.append(stamped(state, "quality_check", "info", "reply checks: " + ", ".join(quality_notes),
+                                    tags={"model": sel.id, "provider": sel.provider}))
         return {
             "outcome_class": cls,
             "attempts": state["attempts"] + [attempt],
+            "quality_notes": state.get("quality_notes", []) + quality_notes if cls == "ok" else state.get("quality_notes", []),
             "log_events": state.get("log_events", []) + new_logs,
             "safety_notes": state.get("safety_notes", []) + out_notes if cls == "ok" else state.get("safety_notes", []),
         }

@@ -71,6 +71,22 @@ class Settings(BaseSettings):
     admin_hash_key: str | None = None
     admin_email_hashes: str | None = None
 
+    # --- evaluation content capture (ADR 0003). Off unless the rate is above 0, and then only for accounts that opted in.
+    capture_content_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    capture_ttl_days: int = Field(default=30, ge=1, le=365)
+    capture_max_chars: int = Field(default=16000, ge=100)
+
+    # --- control plane (ADR 0002). Unset token means the /internal/control-plane routes are not mounted at all.
+    control_plane_token: str | None = None
+    cp_tick_budget_s: float = 240.0  # wall-clock budget of one tick; it stops at a node boundary when spent
+    cp_max_spans: int = 500  # spans read per tick
+    cp_settle_s: float = 5.0  # newest seconds left alone so in-flight event writes are not skipped
+    # Kill switch: ignore any canary policy and serve everyone the active one (GATEWAY_DISABLE_CANARY=1).
+    disable_canary: bool = False
+    cp_golden_calls_per_tick: int = 150  # model calls the golden runner may make in one tick
+    # Golden "python" items execute model-written code (sandboxed, see control_plane/golden.py). Off unless you opt in.
+    golden_exec_code: bool = False
+
     # --- observability
     sentry_dsn: str | None = Field(
         default=None, validation_alias=AliasChoices("SENTRY_DSN", "GATEWAY_SENTRY_DSN")
@@ -109,6 +125,10 @@ class Settings(BaseSettings):
     def dashboard_api_enabled(self) -> bool:
         """A short token is as good as none, so the dashboard API stays off until it is long enough."""
         return bool(self.dashboard_token) and len(self.dashboard_token or "") >= 32
+
+    @property
+    def control_plane_enabled(self) -> bool:
+        return bool(self.control_plane_token) and len(self.control_plane_token or "") >= 32
 
     @property
     def auth_required(self) -> bool:

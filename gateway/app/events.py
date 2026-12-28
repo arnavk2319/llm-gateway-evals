@@ -84,6 +84,7 @@ class SpanEvent:
     api_key_id: str | None = None
     user_id: str | None = None
     attempts: list[AttemptEvent] = field(default_factory=list)
+    content: dict[str, Any] | None = None  # sampled prompt and reply for evaluation (app/capture.py), never logged
     created_at: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict[str, Any]:

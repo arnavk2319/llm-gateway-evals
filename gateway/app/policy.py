@@ -60,6 +60,9 @@ class ProviderSpec(BaseModel):
     # published rate limit belongs here, so we slow down before it starts answering 429.
     max_concurrency: int | None = Field(default=None, ge=1)
     rpm_limit: int | None = Field(default=None, ge=1)
+    # May this provider judge prompts and replies that users contributed to evaluation (ADR 0003)? Off unless you have
+    # verified the provider does not log or train on them. Golden sets and the gateway's own calls are not affected.
+    judge_ok: bool = False
     # Provider is hidden when any of these env vars is set (e.g. disable mock).
     disabled_if_env: list[str] = Field(default_factory=list)
 
@@ -139,6 +142,64 @@ class LLMClassify(BaseModel):
     timeout_s: float = 3.0
 
 
+class QualityChecks(BaseModel):
+    """Deterministic reply checks (app/checks.py). `enforce` makes a failure fall back to another model; `observe`
+    only leaves a note, which is the right default for anything heuristic (a wrong enforce causes fallback storms)."""
+
+    enabled: bool = True
+    max_chars: int | None = Field(default=None, ge=1)
+    max_chars_mode: Literal["observe", "enforce"] = "observe"
+    min_chars: int = Field(default=0, ge=0)
+    min_chars_mode: Literal["observe", "enforce"] = "observe"
+    script: Literal["any", "latin"] = "any"
+    script_mode: Literal["observe", "enforce"] = "observe"
+    refusal: Literal["off", "observe", "enforce"] = "observe"
+    json_schema: Literal["off", "observe", "enforce"] = "enforce"  # reply conforms to a requested json_schema
+
+
+class RolloutConfig(BaseModel):
+    """Limits for changing the routing policy automatically (ADR 0005, 0006). Everything here is a ceiling or floor the
+    optimizer, replay and rollout code must respect; the proposal cannot change this block."""
+
+    enabled: bool = True
+    propose_interval_hours: float = Field(default=24.0, ge=0.0)
+    lookback_days: int = Field(default=7, ge=1, le=30)
+    max_replay_requests: int = Field(default=5000, ge=100)
+    # Optimizer limits
+    max_quality_step: float = Field(default=0.15, ge=0.0, le=1.0)  # how far one proposal may move a quality prior
+    quality_tolerance: float = Field(default=0.05, ge=0.0, le=1.0)  # "as good as the best" means within this
+    # Gates on the offline replay (held-out golden data only)
+    min_replay_requests: int = Field(default=50, ge=1)
+    min_savings: float = Field(default=0.02, ge=0.0)  # expected cost cut, as a share of baseline
+    min_retention: float = Field(default=0.97, ge=0.0, le=1.0)  # candidate quality / baseline quality, point estimate
+    max_task_regression: float = Field(default=0.05, ge=0.0)  # no task may lose more than this much quality
+    max_changed_share: float = Field(default=0.6, ge=0.0, le=1.0)  # share of requests routed differently
+    # Stages
+    shadow_min_requests: int = Field(default=100, ge=1)
+    shadow_min_hours: float = Field(default=1.0, ge=0.0)
+    canary_steps: list[float] = Field(default_factory=lambda: [0.05, 0.25])  # share of requests, ascending, <= 0.25
+    canary_min_requests: int = Field(default=100, ge=1)  # canary requests needed at each step
+    canary_min_hours: float = Field(default=1.0, ge=0.0)
+    max_error_rate_increase: float = Field(default=0.02, ge=0.0)
+    max_latency_ratio: float = Field(default=1.5, ge=1.0)
+    max_quality_drop: float = Field(default=0.05, ge=0.0)
+    auto_promote: bool = False  # off: a person approves the last step
+
+
+class EvaluationConfig(BaseModel):
+    """How the control plane measures quality (ADR 0004)."""
+
+    judge_model: str | None = None  # pin the judge; unset picks the strongest eligible model of another family
+    min_samples: int = Field(default=30, ge=1)  # a cell with fewer scores is shown but cannot support a policy change
+    max_judge_calls_per_tick: int = Field(default=40, ge=0)
+    golden_repeats: int = Field(default=2, ge=1, le=10)  # times each golden item is run per model
+    golden_interval_hours: float = Field(default=24.0, ge=0.0)  # between complete golden cycles
+    kappa_floor: float = 0.5  # a judge that agrees less with human labels may not gate a policy
+    max_internal_cost_share: float = Field(default=0.25, ge=0.0)  # warn when the gateway's own calls cost more than this share of customer traffic
+    audit_per_tick: int = Field(default=100, ge=0)  # routing decisions audited per tick
+    rollout: RolloutConfig = Field(default_factory=RolloutConfig)
+
+
 class Policy(BaseModel):
     version: int = 1
     status: str = "active"
@@ -151,6 +212,8 @@ class Policy(BaseModel):
     llm_classify: LLMClassify = Field(default_factory=LLMClassify)
     safety: Safety = Field(default_factory=Safety)
     balance: Balance = Field(default_factory=Balance)
+    quality_checks: QualityChecks = Field(default_factory=QualityChecks)
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
 
     def task_policy(self, task_type: str) -> TaskPolicy:
         return self.task_policies.get(task_type) or self.task_policies.get("default") or TaskPolicy()
@@ -175,6 +238,9 @@ def load_policy_file(path: Path) -> Policy:
         return Policy.model_validate(yaml.safe_load(f))
 
 
+MAX_CANARY_SHARE = 0.25  # a hard ceiling, whatever the stored share says
+
+
 class PolicyStore:
     """Serves the active policy from an in-process cache.
 
@@ -188,6 +254,8 @@ class PolicyStore:
         self._sink = sink
         self._current: Policy = self._file_policy
         self._loaded_at = 0.0
+        self._canary: tuple[Policy, float] | None = None
+        self._canary_at = 0.0
 
     async def startup(self) -> None:
         try:
@@ -246,3 +314,24 @@ class PolicyStore:
             log.exception("policy refresh failed; keeping last known good")
         self._loaded_at = now
         return self._current
+
+    async def canary(self) -> tuple[Policy, float] | None:
+        """The policy being canaried and its share of requests, cached like the active policy. Any failure means
+        no canary: the safe answer is the active policy."""
+        now = time.monotonic()
+        if self._canary_at and now - self._canary_at < self._ttl:
+            return self._canary
+        found: tuple[Policy, float] | None = None
+        try:
+            load = getattr(self._sink, "load_canary_policy", None)
+            row = await load() if load else None
+            if row is not None and row[2] > 0:
+                version, body, share = row
+                policy = Policy.model_validate(body)
+                policy.version = version
+                policy.status = "canary"
+                found = (policy, min(share, MAX_CANARY_SHARE))
+        except Exception:
+            log.exception("canary policy refresh failed; serving the active policy")
+        self._canary, self._canary_at = found, now
+        return found
