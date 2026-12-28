@@ -71,6 +71,12 @@ class Settings(BaseSettings):
     admin_hash_key: str | None = None
     admin_email_hashes: str | None = None
 
+    # --- control plane (ADR 0002). Unset token means the /internal/control-plane routes are not mounted at all.
+    control_plane_token: str | None = None
+    cp_tick_budget_s: float = 240.0  # wall-clock budget of one tick; it stops at a node boundary when spent
+    cp_max_spans: int = 500  # spans read per tick
+    cp_settle_s: float = 5.0  # newest seconds left alone so in-flight event writes are not skipped
+
     # --- observability
     sentry_dsn: str | None = Field(
         default=None, validation_alias=AliasChoices("SENTRY_DSN", "GATEWAY_SENTRY_DSN")
@@ -109,6 +115,10 @@ class Settings(BaseSettings):
     def dashboard_api_enabled(self) -> bool:
         """A short token is as good as none, so the dashboard API stays off until it is long enough."""
         return bool(self.dashboard_token) and len(self.dashboard_token or "") >= 32
+
+    @property
+    def control_plane_enabled(self) -> bool:
+        return bool(self.control_plane_token) and len(self.control_plane_token or "") >= 32
 
     @property
     def auth_required(self) -> bool:

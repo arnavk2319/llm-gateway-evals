@@ -20,6 +20,10 @@ from starlette.background import BackgroundTask
 from . import observability
 from .auth import Authenticator, AuthError
 from .config import ENV_FILES, Settings
+from .control_plane.api import build_router as build_control_plane_router
+from .control_plane.graph import CPContext
+from .control_plane.runtime import ControlPlane
+from .control_plane.store import ControlPlaneStore
 from .dashboard_api import build_router as build_dashboard_router
 from .events import build_log_events, build_span_event
 from .graph.build import build_graph
@@ -48,6 +52,7 @@ class Runtime:
     deps: Deps
     idem: IdempotencyCache = field(default_factory=lambda: IdempotencyCache(300.0, 1000))
     tasks: set[asyncio.Task] = field(default_factory=set)
+    control_plane: ControlPlane | None = None
 
 
 def _usage_from_body(body: dict[str, Any] | None) -> tuple[dict[str, int], int]:
@@ -201,6 +206,12 @@ def create_app(
             settings=settings, sink=sink_, policy_store=policy_store, graph=build_graph(deps), deps=deps,
             idem=IdempotencyCache(settings.idempotency_ttl_s, settings.idempotency_max_entries),
         )
+        pool = getattr(sink_, "pool", None)
+        if settings.control_plane_enabled and pool is not None:
+            app.state.rt.control_plane = ControlPlane(CPContext(
+                store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
+                budget_s=settings.cp_tick_budget_s,
+            ))
         yield
         await client.aclose()
         await sink_.close()
@@ -214,6 +225,9 @@ def create_app(
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
     if settings.dashboard_api_enabled:  # off unless a 32+ character token is configured (ADR 0001)
         app.include_router(build_dashboard_router(settings))
+
+    if settings.control_plane_enabled:  # off unless a 32+ character token is configured (ADR 0002)
+        app.include_router(build_control_plane_router(settings))
 
     @app.get("/healthz")
     async def healthz(request: Request):
