@@ -213,7 +213,7 @@ def create_app(
             ctx = CPContext(
                 store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
                 budget_s=settings.cp_tick_budget_s,
-                extras={"settings": settings, "policy_store": policy_store, "client": InternalClient(deps.registry, sink_),
+                extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
                         "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
             )
             app.state.rt.control_plane = ControlPlane(ctx, make_eval_nodes(ctx))

@@ -3,7 +3,7 @@ from __future__ import annotations
 from .policy import ModelSpec
 
 
-def list_cost(spec: ModelSpec, input_tokens: int, output_tokens: int) -> float:
+def list_cost(spec: ModelSpec, input_tokens: float, output_tokens: float) -> float:
     p = spec.price
     return input_tokens / 1_000_000 * p.input_per_1m + output_tokens / 1_000_000 * p.output_per_1m
 
