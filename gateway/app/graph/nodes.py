@@ -144,9 +144,9 @@ def _check_output(state: GatewayState, o: CallOutcome, notes: list[str]) -> str:
         msg["content"] = redact(msg["content"], secrets=True)
         notes.append("redacted:reply-secrets")
     if rules.output.markup == "defang" and isinstance(msg, dict):
-        for field in ("content", "reasoning"):
-            if isinstance(msg.get(field), str):
-                msg[field], counts = defang_markup(msg[field])
+        for key in ("content", "reasoning"):
+            if isinstance(msg.get(key), str):
+                msg[key], counts = defang_markup(msg[key])
                 if counts and "defanged:markup" not in notes:
                     notes.append("defanged:markup")
     return "ok"
