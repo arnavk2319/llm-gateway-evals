@@ -8,6 +8,7 @@ and the scoping filter live in dashboard_store.py.
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import logging
 from typing import Annotated, Any, Literal
@@ -17,6 +18,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from .config import Settings
+from .control_plane import reports
 from .dashboard_store import SEVERITIES, DashboardStore
 from .policy import Policy
 from .policy_registry import PolicyRegistry
@@ -130,6 +132,14 @@ class NewPolicy(_Body):
     activate: bool = False  # a new version is a draft unless this says otherwise
     notes: str | None = Field(default=None, max_length=1000)
     externalRefs: ExternalRefs = Field(default_factory=dict)
+
+
+class LabelBody(_Body):
+    spanId: str = Field(min_length=1, max_length=100)
+    taskType: str = Field(min_length=1, max_length=40)
+    rater: str = Field(min_length=1, max_length=60)
+    score: int = Field(ge=1, le=5)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class PolicyMeta(_Body):
@@ -336,6 +346,56 @@ def build_router(settings: Settings) -> APIRouter:
         if outcome == "not_deletable":
             raise _error(409, "only drafts can be deleted; a published version stays for the audit trail")
         return ok({"ok": True})
+
+    # ---- evaluation (control plane read models) --------------------------------------------------
+
+    def _cp(request: Request) -> Any:
+        cp = request.app.state.rt.control_plane
+        if cp is None:
+            raise _error(503, "the control plane is not running (it needs the Postgres sink)")
+        return cp
+
+    @router.get("/evaluation/quality")
+    async def evaluation_quality(request: Request, _: DashboardStore = Depends(authorize)):
+        cp = _cp(request)
+        policy = await request.app.state.rt.policy_store.get()
+        return ok(await reports.quality_report(cp.store, policy))
+
+    @router.get("/evaluation/regret")
+    async def evaluation_regret(request: Request, _: DashboardStore = Depends(authorize)):
+        return ok(await reports.regret_report(_cp(request).store))
+
+    @router.get("/evaluation/status")
+    async def evaluation_status(request: Request, _: DashboardStore = Depends(authorize)):
+        cp = _cp(request)
+        return ok({**await cp.status(), "selfMonitor": await cp.store.get_state("self_monitor")})
+
+    @router.post("/evaluation/run")
+    async def evaluation_run(request: Request, _: DashboardStore = Depends(authorize)):
+        """Run one control-plane tick now. Returns at once; poll /evaluation/status."""
+        cp = _cp(request)
+        if await cp.store.lease_holder() is not None:
+            raise _error(409, "a run is already in progress")
+        rt = request.app.state.rt
+        task = asyncio.create_task(cp.tick("dashboard"))
+        rt.tasks.add(task)  # keep a reference so the run is not garbage-collected mid-flight
+        task.add_done_callback(rt.tasks.discard)
+        return ok({"started": True}, 202)
+
+    @router.get("/evaluation/label-queue")
+    async def label_queue(request: Request, limit: Annotated[int, Query(ge=1, le=50)] = 10, _: DashboardStore = Depends(authorize)):
+        return ok(await _cp(request).store.label_queue(limit))
+
+    @router.post("/evaluation/labels")
+    async def add_label(request: Request, body: LabelBody, _: DashboardStore = Depends(authorize)):
+        if not await _cp(request).store.add_label(span_id=body.spanId, task_type=body.taskType, rater=body.rater,
+                                                  score=body.score, note=body.note):
+            raise _error(404, "no such span")
+        return ok({"ok": True}, 201)
+
+    @router.get("/usage/keys")
+    async def usage_keys(request: Request, store: DashboardStore = Depends(authorize), hours: Hours = 24, user: Scope = None):
+        return ok(await store.key_usage(hours, user))
 
     # ---- analytics and logs -----------------------------------------------------------------------
 

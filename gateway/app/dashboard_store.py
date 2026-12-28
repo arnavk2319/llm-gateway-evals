@@ -474,6 +474,25 @@ class DashboardStore:
             "fingerprint": r["fingerprint"], "payload": r["payload"],
         }
 
+    async def key_usage(self, hours: int, user_id: str | None) -> list[dict[str, Any]]:
+        """Per API key: calls, errors, cost, latency and rate-limit headroom over a window, including unused keys."""
+        rows = await self._all(
+            """SELECT k.id, k.name, k.key_prefix, k.status, k.rate_limit_per_min, k.last_used_at, k.created_at,
+                      count(s.span_id)::int AS requests,
+                      (count(s.span_id) FILTER (WHERE s.status <> 'ok'))::int AS errors,
+                      coalesce(sum(s.cost_usd), 0)::float AS cost,
+                      coalesce(sum(s.shadow_cost_usd), 0)::float AS shadow,
+                      coalesce(sum(coalesce(s.prompt_tokens, 0) + coalesce(s.completion_tokens, 0)), 0)::float AS tokens,
+                      percentile_cont(0.95) WITHIN GROUP (ORDER BY s.latency_ms) AS p95
+               FROM api_keys k
+               LEFT JOIN spans s ON s.api_key_id = k.id AND s.origin = 'external'
+                    AND s.created_at > now() - make_interval(hours => %s)
+               WHERE (%s::text IS NULL OR k.user_id = %s)
+               GROUP BY k.id ORDER BY requests DESC, k.created_at DESC""",
+            (hours, user_id, user_id),
+        )
+        return [{**r, "last_used_at": iso(r["last_used_at"]), "created_at": iso(r["created_at"])} for r in rows]
+
     async def search_logs(self, f: dict[str, Any], user_id: str | None, limit: int) -> list[dict[str, Any]]:
         where, params = self._log_where(f, user_id)
         rows = await self._all(

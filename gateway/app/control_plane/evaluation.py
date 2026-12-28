@@ -17,6 +17,7 @@ from .golden import check as golden_check
 from .graph import CPContext, CPState, Node
 from .internal import InternalClient
 from .judge import RUBRIC_VERSION, judge_messages, normalize, parse_verdict, pick_judge
+from .stats import spearman, weighted_kappa
 
 log = logging.getLogger("gateway.control_plane")
 
@@ -194,6 +195,18 @@ def make_eval_nodes(ctx: CPContext) -> list[tuple[str, Node]]:
     async def golden_cells(min_samples: int) -> dict[Any, Any]:
         return golden_quality(await store.scores_for(source="golden"), min_samples=min_samples)
 
+    async def judge_calibration(state: CPState) -> dict[str, Any]:
+        """Agreement of each judge with the human labels. Judges that disagree too much may not gate a policy."""
+        pairs: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
+        for r in await store.judge_vs_human():
+            j, h = pairs.setdefault((r["evaluator"], r["version"]), ([], []))
+            j.append(r["judge"])
+            h.append(r["human"])
+        rows = [{"evaluator": e, "version": v, "n": len(j), "kappa": weighted_kappa(j, h),
+                 "spearman": spearman([float(x) for x in j], [float(x) for x in h])} for (e, v), (j, h) in pairs.items()]
+        await store.write_calibration(rows)
+        return {"stats": {**state.get("stats", {}), "calibrated": len(rows)}}
+
     async def route_audit(state: CPState) -> dict[str, Any]:
         policy = await ex["policy_store"].get()
         cfg = policy.evaluation
@@ -238,5 +251,5 @@ def make_eval_nodes(ctx: CPContext) -> list[tuple[str, Node]]:
                 tags={"share": round(share or 0, 4)}, fingerprint="control-plane-cost")])
         return {"stats": {**state.get("stats", {}), "internal_cost_share": share, "internal_cost_alert": over}}
 
-    return [("quality_eval", quality_eval), ("golden_eval", golden_eval), ("route_audit", route_audit),
+    return [("quality_eval", quality_eval), ("golden_eval", golden_eval), ("judge_calibration", judge_calibration), ("route_audit", route_audit),
             ("cost_regret_analysis", cost_regret_analysis), ("self_monitor", self_monitor)]
