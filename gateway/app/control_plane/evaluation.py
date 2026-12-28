@@ -9,7 +9,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..checks import run_checks, score
+from ..events import LogEvent
 from ..policy import ModelSpec
+from .analysis import audit_decision, cost_regret, golden_quality
 from .golden import GoldenItem, load_dataset
 from .golden import check as golden_check
 from .graph import CPContext, CPState, Node
@@ -19,6 +21,8 @@ from .judge import RUBRIC_VERSION, judge_messages, normalize, parse_verdict, pic
 log = logging.getLogger("gateway.control_plane")
 
 VALIDATOR_VERSION = "v1"
+AUDIT_VERSION = "v1"
+REGRET_DAYS = 7
 CHUNK = 4  # golden items per resumable unit
 
 
@@ -187,4 +191,52 @@ def make_eval_nodes(ctx: CPContext) -> list[tuple[str, Node]]:
         return {"stats": {**state.get("stats", {}), "golden": {**stats, "cycle_complete": cycle_complete,
                                                               "dataset_version": ds.version}}}
 
-    return [("quality_eval", quality_eval), ("golden_eval", golden_eval)]
+    async def golden_cells(min_samples: int) -> dict[Any, Any]:
+        return golden_quality(await store.scores_for(source="golden"), min_samples=min_samples)
+
+    async def route_audit(state: CPState) -> dict[str, Any]:
+        policy = await ex["policy_store"].get()
+        cfg = policy.evaluation
+        spans = [s for s in state.get("spans", []) if s["origin"] == "external" and s["status"] == "ok"][: cfg.audit_per_tick]
+        counts: dict[str, int] = {}
+        rows: list[dict[str, Any]] = []
+        if spans:
+            golden = await golden_cells(cfg.min_samples)
+            for s in spans:
+                a = audit_decision(policy, s, golden)
+                counts[a.verdict] = counts.get(a.verdict, 0) + 1
+                if a.score is not None:
+                    rows.append({"span_id": s["span_id"], "evaluator": "route_audit", "evaluator_version": AUDIT_VERSION,
+                                 "score": a.score, "verdict": a.verdict, "rationale": a.detail, "task_type": s["task_type"],
+                                 "model": s["model"], "source": "traffic"})
+            await store.write_scores(rows)
+        return {"stats": {**state.get("stats", {}), "route_audit": counts}}
+
+    async def cost_regret_analysis(state: CPState) -> dict[str, Any]:
+        policy = await ex["policy_store"].get()
+        golden = await golden_cells(policy.evaluation.min_samples)
+        result = cost_regret(policy, await store.traffic_cells(REGRET_DAYS), golden)
+        await store.set_state("cost_regret", {"computed_at": datetime.now(UTC).isoformat(), "window_days": REGRET_DAYS, **result})
+        return {"stats": {**state.get("stats", {}), "regret_usd": round(result["total_regret_usd"], 8)}}
+
+    async def self_monitor(state: CPState) -> dict[str, Any]:
+        policy = await ex["policy_store"].get()
+        usage = await store.internal_usage(24)
+        internal = sum(u["shadow_cost_usd"] for u in usage)
+        external = await store.external_shadow_cost(24)
+        share = internal / external if external > 0 else None
+        report = {"computed_at": datetime.now(UTC).isoformat(), "window_hours": 24, "roles": usage,
+                  "internal_shadow_cost_usd": internal, "external_shadow_cost_usd": external, "internal_cost_share": share,
+                  "overhead": [{**d, "day": d["day"].date().isoformat()} for d in await store.overhead_by_day(7)]}
+        await store.set_state("self_monitor", report)
+        over = share is not None and share > policy.evaluation.max_internal_cost_share
+        if over and ex.get("sink") is not None:
+            await ex["sink"].write_logs([LogEvent(
+                source="gateway", kind="control_plane_cost", severity="warn",
+                message=f"the gateway's own calls cost {share:.0%} of customer traffic (limit "
+                        f"{policy.evaluation.max_internal_cost_share:.0%})",
+                tags={"share": round(share or 0, 4)}, fingerprint="control-plane-cost")])
+        return {"stats": {**state.get("stats", {}), "internal_cost_share": share, "internal_cost_alert": over}}
+
+    return [("quality_eval", quality_eval), ("golden_eval", golden_eval), ("route_audit", route_audit),
+            ("cost_regret_analysis", cost_regret_analysis), ("self_monitor", self_monitor)]

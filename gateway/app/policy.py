@@ -166,6 +166,8 @@ class EvaluationConfig(BaseModel):
     golden_repeats: int = Field(default=2, ge=1, le=10)  # times each golden item is run per model
     golden_interval_hours: float = Field(default=24.0, ge=0.0)  # between complete golden cycles
     kappa_floor: float = 0.5  # a judge that agrees less with human labels may not gate a policy
+    max_internal_cost_share: float = Field(default=0.25, ge=0.0)  # warn when the gateway's own calls cost more than this share of customer traffic
+    audit_per_tick: int = Field(default=100, ge=0)  # routing decisions audited per tick
 
 
 class Policy(BaseModel):

@@ -191,6 +191,54 @@ class ControlPlaneStore:
             {"prefix": evaluator_prefix, "source": source, "hours": hours},
         )
 
+    # ---- aggregates for analysis ----------------------------------------------------------------------
+
+    async def traffic_cells(self, days: int) -> list[dict[str, Any]]:
+        """Customer traffic per (task type, model): calls and token and shadow-cost sums."""
+        return await self._all(
+            """SELECT task_type, model, count(*)::int AS n,
+                      coalesce(sum(prompt_tokens), 0)::float AS prompt_tokens,
+                      coalesce(sum(completion_tokens), 0)::float AS completion_tokens,
+                      coalesce(sum(shadow_cost_usd), 0)::float AS shadow_cost_usd
+               FROM spans WHERE origin = 'external' AND status = 'ok' AND model IS NOT NULL
+                 AND created_at > now() - make_interval(days => %s)
+               GROUP BY task_type, model""",
+            (days,),
+        )
+
+    async def internal_usage(self, hours: int) -> list[dict[str, Any]]:
+        """What the gateway's own calls cost, per role."""
+        return await self._all(
+            """SELECT coalesce(node_role, '(none)') AS role, count(*)::int AS calls,
+                      (count(*) FILTER (WHERE status <> 'ok'))::int AS errors,
+                      coalesce(avg(latency_ms), 0)::float AS avg_ms,
+                      coalesce(sum(shadow_cost_usd), 0)::float AS shadow_cost_usd,
+                      coalesce(sum(coalesce(prompt_tokens, 0) + coalesce(completion_tokens, 0)), 0)::float AS tokens
+               FROM spans WHERE origin = 'internal' AND created_at > now() - make_interval(hours => %s)
+               GROUP BY 1 ORDER BY 1""",
+            (hours,),
+        )
+
+    async def external_shadow_cost(self, hours: int) -> float:
+        rows = await self._all(
+            "SELECT coalesce(sum(shadow_cost_usd), 0)::float AS c FROM spans "
+            "WHERE origin = 'external' AND created_at > now() - make_interval(hours => %s)",
+            (hours,),
+        )
+        return float(rows[0]["c"])
+
+    async def overhead_by_day(self, days: int) -> list[dict[str, Any]]:
+        """Gateway overhead (time outside the provider call) per day: the trend self_monitor watches."""
+        return await self._all(
+            """SELECT date_trunc('day', created_at) AS day, count(*)::int AS n,
+                      coalesce(avg(overhead_ms), 0)::float AS avg_overhead_ms,
+                      coalesce(percentile_cont(0.95) WITHIN GROUP (ORDER BY overhead_ms), 0)::float AS p95_overhead_ms
+               FROM spans WHERE origin = 'external' AND overhead_ms IS NOT NULL
+                 AND created_at > now() - make_interval(days => %s)
+               GROUP BY 1 ORDER BY 1""",
+            (days,),
+        )
+
     async def scored_span_ids(self, evaluator: str, version: str, span_ids: list[str]) -> set[str]:
         if not span_ids:
             return set()
