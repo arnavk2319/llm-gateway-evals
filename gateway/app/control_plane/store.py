@@ -191,6 +191,71 @@ class ControlPlaneStore:
             {"prefix": evaluator_prefix, "source": source, "hours": hours},
         )
 
+    # ---- human labels and judge calibration ----------------------------------------------------------
+
+    async def add_label(self, *, span_id: str, task_type: str, rater: str, score: int, note: str | None) -> bool:
+        """Record (or replace) one rater's 1..5 score for a span. False when the span does not exist."""
+        n = await self._exec(
+            """INSERT INTO human_labels (span_id, task_type, rater, score, note)
+               SELECT %s, %s, %s, %s, %s WHERE EXISTS (SELECT 1 FROM spans WHERE span_id = %s)
+               ON CONFLICT (span_id, rater) WHERE span_id IS NOT NULL
+               DO UPDATE SET score = EXCLUDED.score, note = EXCLUDED.note, created_at = now()""",
+            (span_id, task_type, rater, score, note, span_id),
+        )
+        return n > 0
+
+    async def label_queue(self, limit: int) -> list[dict[str, Any]]:
+        """Judged spans nobody has labelled yet, oldest first, with their captured content (consented users only)."""
+        return await self._all(
+            """SELECT DISTINCT ON (e.span_id) e.span_id, e.task_type, e.model, e.evaluator, e.score AS judge_score,
+                      c.messages, c.reply, c.tool_calls
+               FROM eval_scores e JOIN span_content c ON c.span_id = e.span_id
+               WHERE e.evaluator LIKE 'judge:%%' AND e.source = 'traffic'
+                 AND NOT EXISTS (SELECT 1 FROM human_labels h WHERE h.span_id = e.span_id)
+               ORDER BY e.span_id, e.created_at LIMIT %s""",
+            (limit,),
+        )
+
+    async def judge_vs_human(self) -> list[dict[str, Any]]:
+        """(judge evaluator, version, judge score on the 1..5 scale, mean human score) for every labelled, judged span."""
+        return await self._all(
+            """SELECT e.evaluator, e.evaluator_version AS version,
+                      round(e.score * 4 + 1)::int AS judge, round(avg(h.score))::int AS human
+               FROM eval_scores e JOIN human_labels h ON h.span_id = e.span_id
+               WHERE e.evaluator LIKE 'judge:%%' AND e.score IS NOT NULL
+               GROUP BY e.span_id, e.evaluator, e.evaluator_version, e.score""",
+        )
+
+    async def write_calibration(self, rows: list[dict[str, Any]]) -> None:
+        for r in rows:
+            await self._exec(
+                """INSERT INTO judge_calibration (evaluator, version, n, kappa, spearman)
+                   VALUES (%(evaluator)s, %(version)s, %(n)s, %(kappa)s, %(spearman)s)
+                   ON CONFLICT (evaluator, version) DO UPDATE
+                   SET n = EXCLUDED.n, kappa = EXCLUDED.kappa, spearman = EXCLUDED.spearman, computed_at = now()""",
+                r,
+            )
+
+    async def calibration(self) -> list[dict[str, Any]]:
+        return await self._all(
+            "SELECT evaluator, version, n, kappa, spearman, computed_at FROM judge_calibration ORDER BY evaluator, version"
+        )
+
+    async def audit_counts(self, days: int) -> list[dict[str, Any]]:
+        return await self._all(
+            """SELECT task_type, verdict, count(*)::int AS n FROM eval_scores
+               WHERE evaluator = 'route_audit' AND created_at > now() - make_interval(days => %s)
+               GROUP BY 1, 2 ORDER BY 1, 2""",
+            (days,),
+        )
+
+    async def judge_lengths(self) -> list[dict[str, Any]]:
+        return await self._all(
+            """SELECT e.evaluator, e.score::float AS score, length(coalesce(c.reply, ''))::float AS len
+               FROM eval_scores e JOIN span_content c ON c.span_id = e.span_id
+               WHERE e.evaluator LIKE 'judge:%%' AND e.score IS NOT NULL"""
+        )
+
     # ---- aggregates for analysis ----------------------------------------------------------------------
 
     async def traffic_cells(self, days: int) -> list[dict[str, Any]]:
