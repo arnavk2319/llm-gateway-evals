@@ -139,6 +139,21 @@ class LLMClassify(BaseModel):
     timeout_s: float = 3.0
 
 
+class QualityChecks(BaseModel):
+    """Deterministic reply checks (app/checks.py). `enforce` makes a failure fall back to another model; `observe`
+    only leaves a note, which is the right default for anything heuristic (a wrong enforce causes fallback storms)."""
+
+    enabled: bool = True
+    max_chars: int | None = Field(default=None, ge=1)
+    max_chars_mode: Literal["observe", "enforce"] = "observe"
+    min_chars: int = Field(default=0, ge=0)
+    min_chars_mode: Literal["observe", "enforce"] = "observe"
+    script: Literal["any", "latin"] = "any"
+    script_mode: Literal["observe", "enforce"] = "observe"
+    refusal: Literal["off", "observe", "enforce"] = "observe"
+    json_schema: Literal["off", "observe", "enforce"] = "enforce"  # reply conforms to a requested json_schema
+
+
 class Policy(BaseModel):
     version: int = 1
     status: str = "active"
@@ -151,6 +166,7 @@ class Policy(BaseModel):
     llm_classify: LLMClassify = Field(default_factory=LLMClassify)
     safety: Safety = Field(default_factory=Safety)
     balance: Balance = Field(default_factory=Balance)
+    quality_checks: QualityChecks = Field(default_factory=QualityChecks)
 
     def task_policy(self, task_type: str) -> TaskPolicy:
         return self.task_policies.get(task_type) or self.task_policies.get("default") or TaskPolicy()

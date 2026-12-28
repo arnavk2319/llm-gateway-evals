@@ -13,6 +13,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
 from ..auth import Authenticator, AuthError
+from ..checks import failed_enforced, reply_text, requested_schema, run_checks
 from ..config import Settings
 from ..events import LogEvent, SpanEvent
 from ..lineage import Lineage
@@ -95,6 +96,8 @@ def _headers(state: GatewayState) -> dict[str, str]:
     if sel:
         h["x-gateway-model"] = sel.primary.id
         h["x-gateway-route-reason"] = sel.reason.encode("ascii", "replace").decode()[:300]
+    if state.get("quality_notes"):
+        h["x-gateway-quality"] = ";".join(state["quality_notes"])[:200]
     if state.get("safety_notes"):
         h["x-gateway-safety"] = ";".join(state["safety_notes"])[:200]
     return h
@@ -150,6 +153,20 @@ def _check_output(state: GatewayState, o: CallOutcome, notes: list[str]) -> str:
                 if counts and "defanged:markup" not in notes:
                     notes.append("defanged:markup")
     return "ok"
+
+
+def _check_quality(state: GatewayState, o: CallOutcome, notes: list[str]) -> str:
+    """Policy-configurable reply checks (non-streamed replies). Enforced failures make the reply unacceptable so the
+    request falls back; observed ones are recorded for the control plane and the response header."""
+    rules = state["policy"].quality_checks
+    if not rules.enabled:
+        return "ok"
+    text, calls = reply_text(o.body)
+    prof = state["task_profile"]
+    results = run_checks(text, calls, rules, needs_json=prof.needs_json,
+                         schema=requested_schema(state["request"].response_format))
+    notes.extend(f"{r.name}:{'pass' if r.passed else 'fail'}" for r in results if not r.passed)
+    return "validator_failed" if failed_enforced(results) else "ok"
 
 
 # ---- conditional edge functions (pure) ------------------------------------
@@ -533,10 +550,13 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
         sel = state["selected_route"].primary
         cls = "ok" if o.ok else (o.error_class or "internal")
         out_notes: list[str] = []
+        quality_notes: list[str] = []
         if o.ok and not state["request"].stream:
             cls = _validate(state, o)
             if cls == "ok":
                 cls = _check_output(state, o, out_notes)
+            if cls == "ok":
+                cls = _check_quality(state, o, quality_notes)
         prev = state["attempts"][-1]["outcome_class"] if state["attempts"] else None
         attempt = {
             "attempt_no": len(state["attempts"]) + 1,
@@ -566,9 +586,13 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
         if out_notes:
             new_logs.append(stamped(state, "output_guard", "warn", "safety gate acted on the reply: " + ", ".join(out_notes),
                                     tags={"model": sel.id, "provider": sel.provider}))
+        if quality_notes:
+            new_logs.append(stamped(state, "quality_check", "info", "reply checks: " + ", ".join(quality_notes),
+                                    tags={"model": sel.id, "provider": sel.provider}))
         return {
             "outcome_class": cls,
             "attempts": state["attempts"] + [attempt],
+            "quality_notes": state.get("quality_notes", []) + quality_notes if cls == "ok" else state.get("quality_notes", []),
             "log_events": state.get("log_events", []) + new_logs,
             "safety_notes": state.get("safety_notes", []) + out_notes if cls == "ok" else state.get("safety_notes", []),
         }
