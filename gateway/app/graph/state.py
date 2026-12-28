@@ -36,6 +36,7 @@ class GatewayState(TypedDict, total=False):
     # safety gate
     sensitive: bool  # personal data present, or the caller said so: only eligible providers may see it
     safety_notes: list[str]  # what the gate did, for the x-gateway-safety response header
+    quality_notes: list[str]  # reply checks that failed but did not force a fallback (x-gateway-quality)
 
     # policy
     policy: Policy

