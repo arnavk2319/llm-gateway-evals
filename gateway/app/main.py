@@ -21,7 +21,9 @@ from . import capture, observability
 from .auth import Authenticator, AuthError
 from .config import ENV_FILES, Settings
 from .control_plane.api import build_router as build_control_plane_router
+from .control_plane.evaluation import make_eval_nodes
 from .control_plane.graph import CPContext
+from .control_plane.internal import InternalClient
 from .control_plane.runtime import ControlPlane
 from .control_plane.store import ControlPlaneStore
 from .dashboard_api import build_router as build_dashboard_router
@@ -208,10 +210,13 @@ def create_app(
         )
         pool = getattr(sink_, "pool", None)
         if settings.control_plane_enabled and pool is not None:
-            app.state.rt.control_plane = ControlPlane(CPContext(
+            ctx = CPContext(
                 store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
                 budget_s=settings.cp_tick_budget_s,
-            ))
+                extras={"settings": settings, "policy_store": policy_store, "client": InternalClient(deps.registry, sink_),
+                        "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
+            )
+            app.state.rt.control_plane = ControlPlane(ctx, make_eval_nodes(ctx))
         yield
         await client.aclose()
         await sink_.close()

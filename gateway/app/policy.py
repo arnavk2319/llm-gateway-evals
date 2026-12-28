@@ -60,6 +60,9 @@ class ProviderSpec(BaseModel):
     # published rate limit belongs here, so we slow down before it starts answering 429.
     max_concurrency: int | None = Field(default=None, ge=1)
     rpm_limit: int | None = Field(default=None, ge=1)
+    # May this provider judge prompts and replies that users contributed to evaluation (ADR 0003)? Off unless you have
+    # verified the provider does not log or train on them. Golden sets and the gateway's own calls are not affected.
+    judge_ok: bool = False
     # Provider is hidden when any of these env vars is set (e.g. disable mock).
     disabled_if_env: list[str] = Field(default_factory=list)
 
@@ -154,6 +157,17 @@ class QualityChecks(BaseModel):
     json_schema: Literal["off", "observe", "enforce"] = "enforce"  # reply conforms to a requested json_schema
 
 
+class EvaluationConfig(BaseModel):
+    """How the control plane measures quality (ADR 0004)."""
+
+    judge_model: str | None = None  # pin the judge; unset picks the strongest eligible model of another family
+    min_samples: int = Field(default=30, ge=1)  # a cell with fewer scores is shown but cannot support a policy change
+    max_judge_calls_per_tick: int = Field(default=40, ge=0)
+    golden_repeats: int = Field(default=2, ge=1, le=10)  # times each golden item is run per model
+    golden_interval_hours: float = Field(default=24.0, ge=0.0)  # between complete golden cycles
+    kappa_floor: float = 0.5  # a judge that agrees less with human labels may not gate a policy
+
+
 class Policy(BaseModel):
     version: int = 1
     status: str = "active"
@@ -167,6 +181,7 @@ class Policy(BaseModel):
     safety: Safety = Field(default_factory=Safety)
     balance: Balance = Field(default_factory=Balance)
     quality_checks: QualityChecks = Field(default_factory=QualityChecks)
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
 
     def task_policy(self, task_type: str) -> TaskPolicy:
         return self.task_policies.get(task_type) or self.task_policies.get("default") or TaskPolicy()
