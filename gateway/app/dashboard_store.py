@@ -105,8 +105,8 @@ class DashboardStore:
 
     async def find_active_by_id(self, user_id: str) -> dict[str, Any] | None:
         r = await self._one(
-            "SELECT id, email, role, email_verified_at IS NOT NULL AS verified, password_changed_at "
-            "FROM users WHERE id = %s AND NOT disabled",
+            "SELECT id, email, role, email_verified_at IS NOT NULL AS verified, password_changed_at, "
+            "allow_eval_sampling FROM users WHERE id = %s AND NOT disabled",
             [user_id],
         )
         if not r:
@@ -114,7 +114,17 @@ class DashboardStore:
         return {
             "id": r["id"], "email": r["email"], "role": self._admins.effective_role(r["role"], r["email"]),
             "verified": r["verified"], "passwordChangedAt": int(r["password_changed_at"].timestamp() * 1000),
+            "evalSampling": bool(r["allow_eval_sampling"]),
         }
+
+    async def set_eval_sampling(self, user_id: str, enabled: bool) -> bool:
+        """Consent to have this account's requests sampled for evaluation (ADR 0003). Default off."""
+        rows = await self._all(
+            "UPDATE users SET allow_eval_sampling = %s WHERE id = %s AND NOT disabled RETURNING id", [enabled, user_id]
+        )
+        if rows and not enabled:  # withdrawing consent also removes what was already captured
+            await self._all("DELETE FROM span_content WHERE user_id = %s RETURNING span_id", [user_id])
+        return bool(rows)
 
     async def create_user(
         self, email: str, password_hash: str, admin_invite: bool, verified: bool

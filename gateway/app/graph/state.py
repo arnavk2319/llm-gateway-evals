@@ -24,6 +24,7 @@ class GatewayState(TypedDict, total=False):
     api_key_name: str | None
     api_key_id: str | None
     user_id: str | None
+    eval_sampling: bool  # the account opted in to evaluation sampling (ADR 0003)
     idempotency_key: str | None
     task_hint: str | None
     quality_hint: str | None

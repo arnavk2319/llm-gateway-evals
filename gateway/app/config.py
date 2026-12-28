@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     admin_hash_key: str | None = None
     admin_email_hashes: str | None = None
 
+    # --- evaluation content capture (ADR 0003). Off unless the rate is above 0, and then only for accounts that opted in.
+    capture_content_rate: float = Field(default=0.0, ge=0.0, le=1.0)
+    capture_ttl_days: int = Field(default=30, ge=1, le=365)
+    capture_max_chars: int = Field(default=16000, ge=100)
+
     # --- control plane (ADR 0002). Unset token means the /internal/control-plane routes are not mounted at all.
     control_plane_token: str | None = None
     cp_tick_budget_s: float = 240.0  # wall-clock budget of one tick; it stops at a node boundary when spent

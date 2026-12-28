@@ -17,7 +17,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from . import observability
+from . import capture, observability
 from .auth import Authenticator, AuthError
 from .config import ENV_FILES, Settings
 from .control_plane.api import build_router as build_control_plane_router
@@ -103,13 +103,13 @@ async def _emit(
 
     try:
         if not rejected:
-            events = [
-                build_span_event(
-                    state, latency_ms=latency_ms, graph_ms=graph_ms, usage=usage,
-                    completion_chars=completion_chars, status=status, error_class=error_class,
-                ),
-                *state.get("internal_spans", []),
-            ]
+            span = build_span_event(
+                state, latency_ms=latency_ms, graph_ms=graph_ms, usage=usage,
+                completion_chars=completion_chars, status=status, error_class=error_class,
+            )
+            if span.status == "ok" and capture.eligible(rt.settings, state):
+                span.content = capture.build_content(rt.settings, state)
+            events = [span, *state.get("internal_spans", [])]
             await rt.sink.write_many(events)
     except Exception as e:
         log.exception("failed to write spans")

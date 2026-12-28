@@ -75,6 +75,7 @@ class Principal:
     allowed_models: list[str] | None = None
     rate_limit_per_min: int | None = None
     user_id: str | None = None  # the account that owns the key (dashboard-created keys)
+    eval_sampling: bool = False  # the owner agreed to have requests sampled for evaluation (ADR 0003)
 
 
 # ---- JWT (HS256, no external dependency) ------------------------------------
@@ -216,6 +217,7 @@ class Authenticator:
             allowed_models=list(rec["allowed_models"]) if rec.get("allowed_models") else None,
             rate_limit_per_min=rec.get("rate_limit_per_min"),
             user_id=rec.get("user_id"),
+            eval_sampling=bool(rec.get("allow_eval_sampling")),
         )
 
     async def _lookup(self, key_hash: str) -> dict[str, Any] | None:

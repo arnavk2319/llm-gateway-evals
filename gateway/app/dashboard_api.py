@@ -59,6 +59,10 @@ class Disabled(_Body):
     disabled: bool
 
 
+class EvalSampling(_Body):
+    enabled: bool
+
+
 class PasswordHash(_Body):
     passwordHash: str = Field(min_length=20, max_length=300)
 
@@ -180,6 +184,14 @@ def build_router(settings: Settings) -> APIRouter:
         if user is None:
             raise _error(404, "no such active user")
         return ok(user)
+
+    @router.post("/users/{user_id}/eval-sampling")
+    async def set_eval_sampling(
+        user_id: Annotated[str, Field(pattern=USER_ID)], body: EvalSampling, store: DashboardStore = Depends(authorize)
+    ):
+        if not await store.set_eval_sampling(user_id, body.enabled):
+            raise _error(404, "no such active user")
+        return ok({"evalSampling": body.enabled})
 
     @router.post("/users/{user_id}/login-failure")
     async def login_failure(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
