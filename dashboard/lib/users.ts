@@ -5,7 +5,7 @@ import type { TokenPurpose } from "./tokens.ts";
 export type Role = "user" | "admin";
 export type User = { id: string; email: string; role: Role; verified: boolean };
 export type Credentials = User & { passwordHash: string; disabled: boolean; locked: boolean };
-export type ActiveUser = User & { passwordChangedAt: number }; // epoch ms
+export type ActiveUser = User & { passwordChangedAt: number; evalSampling?: boolean }; // epoch ms
 
 const enc = encodeURIComponent;
 
@@ -15,6 +15,11 @@ export const findByEmail = (email: string) => gw<Credentials | null>("/users/loo
 export async function findActiveById(id: string): Promise<ActiveUser | null> {
   const r = await gwOrStatus<ActiveUser>(`/users/${enc(id)}`, {}, [404]);
   return r.ok ? r.data : null;
+}
+
+export async function setEvalSampling(userId: string, enabled: boolean): Promise<boolean> {
+  const r = await gwOrStatus<{ evalSampling: boolean }>(`/users/${enc(userId)}/eval-sampling`, { method: "POST", body: { enabled } }, [404]);
+  return r.ok;
 }
 
 /** null when the email is already registered. `adminInvite` only reports the invite code; the gateway decides the role. */

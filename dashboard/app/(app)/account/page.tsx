@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { PageHead } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { PASSWORD_MIN } from "@/lib/password";
+import { findActiveById } from "@/lib/users";
 
 export const metadata: Metadata = { title: "Account" };
 export const dynamic = "force-dynamic";
@@ -13,12 +14,15 @@ const NOTICES: Record<string, [string, "ok" | "bad"]> = {
   verified: ["Your email address is confirmed. You can create API keys.", "ok"],
   "password-changed": ["Password changed. Every other session was signed out.", "ok"],
   "wrong-password": ["The current password is wrong.", "bad"],
+  "sampling-on": ["Thanks. A small sample of your calls will be stored with secrets and emails removed, and used only to score model quality.", "ok"],
+  "sampling-off": ["Sampling is off. Anything already stored was deleted.", "ok"],
   "weak-password": [`Use a new password of at least ${PASSWORD_MIN} characters.`, "bad"],
 };
 
 export default async function Account({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser();
   const sp = await searchParams;
+  const sampling = Boolean((await findActiveById(user.id).catch(() => null))?.evalSampling);
   const notice = sp.notice ? NOTICES[sp.notice] : undefined;
   return (
     <div style={{ maxWidth: 520 }}>
@@ -40,6 +44,21 @@ export default async function Account({ searchParams }: { searchParams: Promise<
             <button type="submit" className="btn">Send the confirmation email again</button>
           </form>
         )}
+      </section>
+
+      <section className="card">
+        <h2 style={{ marginTop: 0 }}>Help evaluate model quality</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Off by default. When on, a small random sample of your calls is stored for up to 30 days with secrets and email
+          addresses removed, shown only to the gateway admin, and may be sent to judge models that are approved for it.
+          Turning it off deletes everything stored so far.
+        </p>
+        <form method="post" action="/api/account/eval-sampling" className="stack">
+          <label className="field" style={{ flexDirection: "row", gap: 8, alignItems: "center" }}>
+            <input type="checkbox" name="enabled" defaultChecked={sampling} /> Allow sampling of my calls
+          </label>
+          <button type="submit" className="btn">Save</button>
+        </form>
       </section>
 
       <section className="card">
