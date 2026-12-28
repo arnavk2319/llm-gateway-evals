@@ -180,20 +180,15 @@ class ControlPlaneStore:
     async def scores_for(
         self, *, evaluator_prefix: str | None = None, source: str | None = None, hours: int | None = None
     ) -> list[dict[str, Any]]:
-        where: list[str] = ["score IS NOT NULL"]
-        params: list[Any] = []
-        if evaluator_prefix:
-            where.append("evaluator LIKE %s")
-            params.append(evaluator_prefix + "%")
-        if source:
-            where.append("source = %s")
-            params.append(source)
-        if hours:
-            where.append("created_at > now() - make_interval(hours => %s)")
-            params.append(hours)
         return await self._all(
-            "SELECT span_id, evaluator, evaluator_version, score, verdict, task_type, model, source, item_id, "
-            f"dataset_version, split FROM eval_scores WHERE {' AND '.join(where)}", params,  # noqa: S608 (fixed clauses)
+            """SELECT span_id, evaluator, evaluator_version, score, verdict, task_type, model, source, item_id,
+                      dataset_version, split
+               FROM eval_scores
+               WHERE score IS NOT NULL
+                 AND (%(prefix)s::text IS NULL OR evaluator LIKE %(prefix)s || '%%')
+                 AND (%(source)s::text IS NULL OR source = %(source)s)
+                 AND (%(hours)s::int IS NULL OR created_at > now() - make_interval(hours => %(hours)s))""",
+            {"prefix": evaluator_prefix, "source": source, "hours": hours},
         )
 
     async def scored_span_ids(self, evaluator: str, version: str, span_ids: list[str]) -> set[str]:

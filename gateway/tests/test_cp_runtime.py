@@ -9,7 +9,7 @@ from conftest import chat, make_gateway
 
 from app.control_plane.graph import CPContext
 from app.control_plane.runtime import ControlPlane
-from app.control_plane.store import ControlPlaneStore
+from app.control_plane.store import EPOCH, ControlPlaneStore
 from app.sinks import PostgresSink
 
 pytestmark = pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set")
@@ -27,12 +27,17 @@ async def sink():
     await s.close()
 
 
-async def seed(c, n=3):
+async def seed(n=3):
+    """Make n real requests through a gateway of their own (it closes its pool when done)."""
+    dsn = os.environ["TEST_DATABASE_URL"]
+    own = PostgresSink(dsn)
+    await own.open(migrate=True)
     run = "run_cp_" + uuid.uuid4().hex[:8]
-    for i in range(n):
-        r = await c.post("/v1/chat/completions", json=chat(f"hello {i}"), headers={"x-run-id": run})
-        assert r.status_code == 200
-    await asyncio.sleep(0.2)
+    async with make_gateway(sink_obj=own, sink="postgres", database_url=dsn) as (c, _):
+        for i in range(n):
+            r = await c.post("/v1/chat/completions", json=chat(f"hello {i}"), headers={"x-run-id": run})
+            assert r.status_code == 200
+        await asyncio.sleep(0.2)
 
 
 def plane(sink, **kw):
@@ -40,8 +45,7 @@ def plane(sink, **kw):
 
 
 async def test_a_tick_reads_the_window_summarizes_it_and_moves_the_watermark(sink):
-    async with make_gateway(sink_obj=sink, sink="postgres", database_url=os.environ["TEST_DATABASE_URL"]) as (c, _):
-        await seed(c, 4)
+    await seed(4)
     cp = plane(sink)
     res = await cp.tick("manual")
     assert res.status == "completed" and res.run_id
@@ -73,8 +77,7 @@ async def test_an_expired_lease_can_be_taken_over(sink):
 
 
 async def test_running_out_of_time_stops_at_a_node_and_does_not_move_the_watermark(sink):
-    async with make_gateway(sink_obj=sink, sink="postgres", database_url=os.environ["TEST_DATABASE_URL"]) as (c, _):
-        await seed(c, 3)
+    await seed(3)
     t = {"now": 0.0}
 
     def clock():
@@ -115,10 +118,9 @@ async def test_the_watermark_only_moves_forward(sink):
 
 
 async def test_scores_are_idempotent(sink):
-    async with make_gateway(sink_obj=sink, sink="postgres", database_url=os.environ["TEST_DATABASE_URL"]) as (c, _):
-        await seed(c, 1)
+    await seed(1)
     store = ControlPlaneStore(sink.pool)
-    span = (await store.spans_after(__import__("app.control_plane.store", fromlist=["EPOCH"]).EPOCH, "", 5))[0]["span_id"]
+    span = (await store.spans_after(EPOCH, "", 5))[0]["span_id"]
     row = {"span_id": span, "evaluator": "validator", "evaluator_version": "v1", "score": 1.0, "task_type": "chat", "model": "m"}
     assert await store.write_scores([row]) == 1
     assert await store.write_scores([row]) == 0
@@ -146,3 +148,17 @@ async def test_a_gateway_without_postgres_answers_503(monkeypatch):
     async with make_gateway(control_plane_token=TOKEN) as (c, _):
         r = await c.post("/internal/control-plane/tick", headers={"authorization": f"Bearer {TOKEN}"})
     assert r.status_code == 503
+
+
+async def test_scores_can_be_read_back_filtered(sink):
+    await seed(2)
+    store = ControlPlaneStore(sink.pool)
+    spans = await store.spans_after(EPOCH, "", 5)
+    await store.write_scores([
+        {"span_id": spans[0]["span_id"], "evaluator": "validator", "evaluator_version": "v1", "score": 1.0, "source": "traffic"},
+        {"span_id": spans[1]["span_id"], "evaluator": "judge:x", "evaluator_version": "r1", "score": 0.5, "source": "golden"},
+    ])
+    assert len(await store.scores_for()) == 2
+    assert [r["evaluator"] for r in await store.scores_for(evaluator_prefix="judge")] == ["judge:x"]
+    assert [r["source"] for r in await store.scores_for(source="traffic")] == ["traffic"]
+    assert len(await store.scores_for(hours=1)) == 2
