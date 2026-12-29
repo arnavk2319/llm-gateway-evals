@@ -36,7 +36,7 @@ export default async function PolicyVersionPage({ params }: { params: Promise<{ 
     ["Source", policy.source ?? policy.createdBy ?? "–"],
     ["Published", when(policy.createdAt)],
     ["Active since", when(policy.activatedAt)],
-    ["Parent version", policy.parentVersion === null ? "–" : <Link key="p" href={`/routing/policy/${policy.parentVersion}`}>v{policy.parentVersion}</Link>],
+    ["Parent version", policy.parentVersion === null ? "–" : <Link key="p" href={`/admin/policy/${policy.parentVersion}`}>v{policy.parentVersion}</Link>],
     ["Gateway version", policy.appVersion ?? "–"],
     ["Release", <code key="r" title={policy.release ?? undefined}>{shortRelease(policy.release)}</code>],
     ["Branch", policy.gitBranch ?? "–"],
@@ -46,7 +46,7 @@ export default async function PolicyVersionPage({ params }: { params: Promise<{ 
 
   return (
     <>
-      <PageHead title={`Version ${policy.version}`} sub={<Link href="/routing/policy">All versions</Link>}>
+      <PageHead title={`Version ${policy.version}`} sub={<Link href="/admin/policy">All versions</Link>}>
         <span className={`pill ${TONE[policy.status] ?? "mute"}`}>{policy.status}</span>
       </PageHead>
 

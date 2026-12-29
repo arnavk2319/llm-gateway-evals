@@ -47,7 +47,7 @@ export function PolicyEditor({ version, status, notes, references }: Props) {
 
   function remove() {
     if (!window.confirm(`Delete draft version ${version}? This cannot be undone.`)) return;
-    void call(`/api/admin/policies/${version}`, { method: "DELETE" }, () => router.push("/routing/policy"));
+    void call(`/api/admin/policies/${version}`, { method: "DELETE" }, () => router.push("/admin/policy"));
   }
 
   return (

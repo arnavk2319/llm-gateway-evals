@@ -20,7 +20,6 @@ export const GROUPS: NavGroup[] = [
     items: [
       { href: "/routing/models", label: "Models" },
       { href: "/routing/roles", label: "Roles and tasks" },
-      { href: "/routing/policy", label: "Policy versions" },
     ],
   },
   {
@@ -42,6 +41,7 @@ export const GROUPS: NavGroup[] = [
   { id: "admin", label: "Admin", adminOnly: true, items: [
       { href: "/admin/users", label: "Users" },
       { href: "/admin/labels", label: "Judge labels" },
+      { href: "/admin/policy", label: "Policy versions" },
       { href: "/admin/proposals", label: "Policy proposals" },
       { href: "/admin/switches", label: "Kill switches" },
     ],
