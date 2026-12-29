@@ -14,6 +14,8 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
@@ -230,6 +232,26 @@ def create_app(
         openapi_url="/openapi.json" if settings.docs_on else None,
     )
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
+
+    @app.exception_handler(RequestValidationError)
+    async def _on_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # On the OpenAI-compatible surface a malformed body is the caller's error, so answer 400 with an
+        # OpenAI-style envelope, not 500. The raw input is dropped on purpose: it may hold values that cannot be
+        # serialized back to JSON (non-finite numbers, lone surrogates), and echoing it is what turned these
+        # requests into 500s. Other routes (dashboard, control plane) keep FastAPI's default 422 shape.
+        if request.url.path.startswith("/v1/"):
+            details = [
+                {"loc": [str(p) for p in e.get("loc", ())], "msg": str(e.get("msg", "")),
+                 "type": str(e.get("type", ""))}
+                for e in exc.errors()
+            ]
+            return JSONResponse(
+                {"error": {"message": "Invalid request body.", "type": "invalid_request_error",
+                           "code": "invalid_request_error", "details": details}},
+                status_code=400,
+            )
+        return JSONResponse({"detail": jsonable_encoder(exc.errors())}, status_code=422)
+
     if settings.dashboard_api_enabled:  # off unless a 32+ character token is configured (ADR 0001)
         app.include_router(build_dashboard_router(settings))
 
