@@ -20,13 +20,13 @@ from app.config import Settings  # noqa: E402
 from app.graph.nodes import make_nodes, make_timed_nodes  # noqa: E402
 from app.graph.plain import run_plain  # noqa: E402
 from app.main import create_app  # noqa: E402
-from app.schemas import ChatRequest  # noqa: E402
+from app.schemas import ChatMessage, ChatRequest  # noqa: E402
 from app.sinks import NullSink  # noqa: E402
 
 
 def fresh(content: str, headers: dict[str, str] | None = None) -> dict:
     return {
-        "request": ChatRequest(messages=[{"role": "user", "content": content}]),
+        "request": ChatRequest(messages=[ChatMessage(role="user", content=content)]),
         "headers": headers or {},
         "origin": "external",
         "timings": {},
