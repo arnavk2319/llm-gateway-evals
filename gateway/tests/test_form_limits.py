@@ -35,10 +35,10 @@ async def test_the_endpoint_needs_the_token_and_limits_each_form_separately():
         assert (await c.post("/dashboard/v1/limits/hit", json=body)).status_code == 401
         assert (await c.post("/dashboard/v1/limits/hit", json=body, headers={"authorization": "Bearer nope"})).status_code == 401
         for _ in range(2):
-            assert (await c.post("/dashboard/v1/limits/hit", json=body, headers=AUTH)).json()["data"]["allowed"] is True
-        over = (await c.post("/dashboard/v1/limits/hit", json=body, headers=AUTH)).json()["data"]
+            assert (await c.post("/dashboard/v1/limits/hit", json=body, headers=AUTH)).json()["allowed"] is True
+        over = (await c.post("/dashboard/v1/limits/hit", json=body, headers=AUTH)).json()
         assert over["allowed"] is False and over["retryAfter"] > 0
         other = {"action": "login", "ip": "1.2.3.4"}  # a different form has its own count
-        assert (await c.post("/dashboard/v1/limits/hit", json=other, headers=AUTH)).json()["data"]["allowed"] is True
+        assert (await c.post("/dashboard/v1/limits/hit", json=other, headers=AUTH)).json()["allowed"] is True
         bad = await c.post("/dashboard/v1/limits/hit", json={"action": "nope", "ip": "x"}, headers=AUTH)
         assert bad.status_code == 422

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { PageHead } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
 import { PASSWORD_MIN } from "@/lib/password";
-import { findActiveById } from "@/lib/users";
+import { findActiveById, userUsage, type Meter } from "@/lib/users";
 
 export const metadata: Metadata = { title: "Account" };
 export const dynamic = "force-dynamic";
@@ -21,10 +21,13 @@ const NOTICES: Record<string, [string, "ok" | "bad"]> = {
   "weak-password": [`Use a new password of at least ${PASSWORD_MIN} characters.`, "bad"],
 };
 
+const meter = (m: Meter) => (m.limit > 0 ? `${m.used.toLocaleString()} of ${m.limit.toLocaleString()}` : `${m.used.toLocaleString()} (no limit)`);
+
 export default async function Account({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const user = await requireUser();
   const sp = await searchParams;
   const sampling = Boolean((await findActiveById(user.id).catch(() => null))?.evalSampling);
+  const usage = await userUsage(user.id).catch(() => null);
   const notice = sp.notice ? NOTICES[sp.notice] : undefined;
   return (
     <div style={{ maxWidth: 520 }}>
@@ -62,6 +65,16 @@ export default async function Account({ searchParams }: { searchParams: Promise<
           <button type="submit" className="btn">Save</button>
         </form>
       </section>
+
+      {usage ? (
+        <section className="card">
+          <h2 style={{ marginTop: 0 }}>Your usage</h2>
+          <p className="muted" style={{ marginTop: 0 }}>Counted in UTC. Limits are soft: calls still in flight can run a little over.</p>
+          <p style={{ margin: "0 0 4px" }}>Requests today: {meter(usage.dailyRequests)}</p>
+          <p style={{ margin: "0 0 4px" }}>Tokens today: {meter(usage.dailyTokens)}</p>
+          <p style={{ margin: 0 }}>Requests in the last 30 days: {meter(usage.requests30d)}</p>
+        </section>
+      ) : null}
 
       <section className="card">
         <h2 style={{ marginTop: 0 }}>Your data</h2>

@@ -345,6 +345,20 @@ class PostgresSink:
             )
             return await cur.fetchone()
 
+    async def usage_counts(self, user_id: str, day_start: datetime, window_start: datetime) -> dict[str, int]:
+        """A user's external requests since `day_start` and since `window_start`, and tokens since `day_start`."""
+        from psycopg.rows import dict_row
+
+        async with self._pool.connection() as conn, conn.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                "SELECT count(*) FILTER (WHERE created_at >= %s) AS day_req, "
+                "coalesce(sum(coalesce(prompt_tokens,0) + coalesce(completion_tokens,0)) FILTER (WHERE created_at >= %s), 0)::bigint AS day_tok, "
+                "count(*) AS window_req FROM spans WHERE user_id = %s AND origin = 'external' AND created_at >= %s",
+                (day_start, day_start, user_id, min(window_start, day_start)),
+            )
+            r = await cur.fetchone() or {}
+            return {"day_req": int(r.get("day_req") or 0), "day_tok": int(r.get("day_tok") or 0), "window_req": int(r.get("window_req") or 0)}
+
     async def touch_api_key(self, key_id: str) -> None:
         async with self._pool.connection() as conn:
             await conn.execute("UPDATE api_keys SET last_used_at = now() WHERE id = %s", (key_id,))

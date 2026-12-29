@@ -195,7 +195,7 @@ def build_router(settings: Settings) -> APIRouter:
         """Count one attempt from a client address on a public form. Needs the token, not the database."""
         _check_token(request)
         allowed, wait = limiters[body.action].hit(body.ip)
-        return JSONResponse({"data": {"allowed": allowed, "retryAfter": wait}})
+        return ok({"allowed": allowed, "retryAfter": wait})
 
     def ok(data: Any, status: int = 200) -> JSONResponse:
         return JSONResponse(data, status_code=status, headers={"cache-control": "no-store"})
@@ -231,6 +231,15 @@ def build_router(settings: Settings) -> APIRouter:
         if not await store.set_eval_sampling(user_id, body.enabled):
             raise _error(404, "no such active user")
         return ok({"evalSampling": body.enabled})
+
+    @router.get("/users/{user_id}/usage")
+    async def user_usage(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
+        used = await store.user_usage(user_id)
+        return ok({
+            "dailyRequests": {"used": used["day_req"], "limit": settings.user_daily_requests},
+            "dailyTokens": {"used": used["day_tok"], "limit": settings.user_daily_tokens},
+            "requests30d": {"used": used["window_req"], "limit": settings.user_monthly_requests},
+        })
 
     @router.get("/users/{user_id}/export")
     async def export_user(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):

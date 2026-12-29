@@ -126,6 +126,19 @@ class DashboardStore:
             await self._all("DELETE FROM span_content WHERE user_id = %s RETURNING span_id", [user_id])
         return bool(rows)
 
+    async def user_usage(self, user_id: str) -> dict[str, int]:
+        """Requests today and in the last 30 days, and tokens today (UTC), for the quota display."""
+        now = datetime.now(UTC)
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        r = await self._one(
+            "SELECT count(*) FILTER (WHERE created_at >= %s) AS day_req, "
+            "coalesce(sum(coalesce(prompt_tokens,0) + coalesce(completion_tokens,0)) FILTER (WHERE created_at >= %s), 0)::bigint AS day_tok, "
+            "count(*) AS window_req FROM spans WHERE user_id = %s AND origin = 'external' AND created_at >= %s",
+            [day_start, day_start, user_id, min(day_start, now - timedelta(days=30))],
+        )
+        r = r or {}
+        return {"day_req": int(r.get("day_req") or 0), "day_tok": int(r.get("day_tok") or 0), "window_req": int(r.get("window_req") or 0)}
+
     async def export_user(self, user_id: str, *, max_spans: int = 20_000, max_content: int = 500) -> dict[str, Any] | None:
         """Everything held about one account, for the person it belongs to (never the password hash or key hashes)."""
         u = await self._one(
