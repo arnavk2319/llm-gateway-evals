@@ -24,6 +24,9 @@ export type RunRow = { id: number; trigger: string; status: string; started_at: 
 export type Status = {
   running: boolean;
   watermark: string;
+  last_success_at: string | null;
+  stale: boolean;
+  stale_after_h: number;
   runs: RunRow[];
   selfMonitor: {
     computed_at: string;

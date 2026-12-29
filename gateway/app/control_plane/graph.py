@@ -46,6 +46,7 @@ class CPContext:
     max_spans: int = 500
     settle_s: float = 5.0
     budget_s: float = 240.0
+    stale_after_h: float = 2.0
     clock: Callable[[], float] = time.monotonic
     started: float = 0.0
     extras: dict[str, Any] = field(default_factory=dict)  # providers, policy, sink, ... for later nodes
