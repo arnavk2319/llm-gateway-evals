@@ -4,6 +4,8 @@
  * is a secret and must never reach the browser, so nothing here may be imported by a client component.
  */
 
+import { getActor } from "./actor.ts";
+
 export class GatewayError extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
@@ -41,6 +43,7 @@ export async function gw<T>(path: string, { method = "GET", query, body }: Optio
       method,
       headers: {
         authorization: `Bearer ${cfg.token}`,
+        ...(getActor() ? { "x-dashboard-actor": getActor() as string } : {}), // for the gateway's audit log
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
