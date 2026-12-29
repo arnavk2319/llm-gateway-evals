@@ -16,6 +16,8 @@ const NOTICES: Record<string, [string, "ok" | "bad"]> = {
   "wrong-password": ["The current password is wrong.", "bad"],
   "sampling-on": ["Thanks. A small sample of your calls will be stored with secrets and emails removed, and used only to score model quality.", "ok"],
   "sampling-off": ["Sampling is off. Anything already stored was deleted.", "ok"],
+  "admin-cannot-delete": ["An admin account can't be deleted here, so the gateway can't lock itself out. Ask another admin to demote it first.", "bad"],
+  "delete-unconfirmed": ["Type DELETE in capitals to confirm. Nothing was deleted.", "bad"],
   "weak-password": [`Use a new password of at least ${PASSWORD_MIN} characters.`, "bad"],
 };
 
@@ -62,6 +64,15 @@ export default async function Account({ searchParams }: { searchParams: Promise<
       </section>
 
       <section className="card">
+        <h2 style={{ marginTop: 0 }}>Your data</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Download your account details, API key list (never the keys themselves), request records and any stored samples
+          as one JSON file.
+        </p>
+        <a className="btn" href="/api/account/export" download>Download my data</a>
+      </section>
+
+      <section className="card">
         <h2 style={{ marginTop: 0 }}>Change password</h2>
         <form method="post" action="/api/account/password" className="stack">
           <label className="field">
@@ -75,6 +86,27 @@ export default async function Account({ searchParams }: { searchParams: Promise<
           </label>
           <div>
             <button type="submit" className="btn pri">Change password</button>
+          </div>
+        </form>
+      </section>
+
+      <section className="card" style={{ borderColor: "var(--bad, #c0392b)" }}>
+        <h2 style={{ marginTop: 0 }}>Delete my account</h2>
+        <p className="muted" style={{ marginTop: 0 }}>
+          Permanently deletes your account, your API keys (they stop working within a minute), and every request record and
+          stored sample linked to you. It cannot be undone. Download your data first if you want a copy.
+        </p>
+        <form method="post" action="/api/account/delete" className="stack">
+          <label className="field">
+            Password
+            <input className="input" type="password" name="password" autoComplete="current-password" required />
+          </label>
+          <label className="field">
+            Type DELETE to confirm
+            <input className="input" type="text" name="confirm" autoComplete="off" required />
+          </label>
+          <div>
+            <button type="submit" className="btn">Delete my account</button>
           </div>
         </form>
       </section>
