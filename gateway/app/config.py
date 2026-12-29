@@ -45,6 +45,13 @@ class Settings(BaseSettings):
     # Requests the whole process will work on at once. Beyond it, new requests get a quick 503 with Retry-After
     # instead of queueing. 0 means no cap.
     max_inflight: int = 256
+    # Active health probes (ticket #20). halfopen: when a circuit's cooldown ends, a single tiny request to that model
+    # decides whether it closes, so a user request is never the trial. idle: also probe providers with no traffic for
+    # `health_idle_after_s`. off: circuits heal only through real requests.
+    health_probes: Literal["off", "halfopen", "idle"] = "halfopen"
+    health_probe_interval_s: float = 5.0
+    health_probe_gap_s: float = 10.0  # minimum time between probes of the same target
+    health_idle_after_s: float = 300.0
     balance_seed: int | None = None  # tests: make the choice among near-equal models reproducible
     idempotency_max_entries: int = 1000  # recent responses kept for Idempotency-Key replays
     # Requests one user (or one key, when it has no owner) may make per UTC day, counted in this process. 0 means no

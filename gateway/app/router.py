@@ -50,6 +50,7 @@ def select_route(
     env: Mapping[str, str] | None = None,
     allowed: set[str] | None = None,
     unhealthy: set[str] | None = None,
+    unhealthy_models: set[str] | None = None,
     sensitive: bool = False,
     saturated: set[str] | None = None,
     load: Mapping[str, float] | None = None,
@@ -58,8 +59,8 @@ def select_route(
     """Pure routing function: capability filter, constraints, rank.
 
     `allowed` restricts candidates to the models a caller's key may use.
-    `unhealthy` is the set of providers whose circuit is open; they are skipped
-    unless that would leave no candidate.
+    `unhealthy` is the set of providers whose circuit is open, `unhealthy_models` the models whose own circuit is
+    open; they are skipped unless that would leave no candidate.
     `sensitive` restricts candidates to providers cleared for sensitive content. This is eligibility,
     not preference: it is never relaxed, and it applies to a pinned model too.
     `saturated` is the set of providers at their concurrency or rate limit. Like eligibility it is a hard limit:
@@ -86,8 +87,8 @@ def select_route(
     cands = [m for m in avail if m.id not in excluded and _capable(m, profile, stream)]
     if not cands:
         return None
-    if unhealthy:
-        healthy = [m for m in cands if m.provider not in unhealthy]
+    if unhealthy or unhealthy_models:
+        healthy = [m for m in cands if m.provider not in (unhealthy or ()) and m.id not in (unhealthy_models or ())]
         if healthy:
             cands = healthy
         else:

@@ -479,6 +479,7 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
                 env=os.environ,
                 allowed=set(allowed) if allowed else None,
                 unhealthy=deps.health.open_providers(),
+                unhealthy_models=deps.health.open_models(),
                 sensitive=bool(state.get("sensitive")),
                 load=load,
                 rng=deps.rng,
@@ -495,6 +496,7 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
                 state["policy"], state["task_profile"], node_role=state.get("node_role", "unknown"), parent=parent,
                 pinned=state.get("pinned"), stream=bool(state["request"].stream), env=os.environ,
                 allowed=set(allowed) if allowed else None, unhealthy=deps.health.open_providers(),
+                unhealthy_models=deps.health.open_models(),
             )
             if without is not None:
                 return {"error": _err(
@@ -587,7 +589,7 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
 
         # Provider health: feeds the circuit breaker; surfaces key failover as log events.
         new_logs: list[LogEvent] = []
-        opened = deps.health.record(sel.provider, cls, o.retry_after_s)
+        opened = deps.health.record(sel.provider, cls, o.retry_after_s, model=sel.id)
         if opened:
             new_logs.append(stamped(
                 state, "circuit_opened", "error", f"circuit opened for {sel.provider}: {opened}",
