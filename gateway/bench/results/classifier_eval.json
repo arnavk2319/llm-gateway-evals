@@ -1,0 +1,187 @@
+{
+  "dataset": "727e26b49a",
+  "threshold": 0.7,
+  "live_model": null,
+  "sets": {
+    "golden (cue words present)": {
+      "report": {
+        "agent_tool": {
+          "n": 12,
+          "rules_accuracy": 1.0,
+          "below_threshold": 0.0,
+          "accuracy_when_sure": 1.0,
+          "accuracy_when_unsure": null,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "chat": {
+          "n": 20,
+          "rules_accuracy": 1.0,
+          "below_threshold": 1.0,
+          "accuracy_when_sure": null,
+          "accuracy_when_unsure": 1.0,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "classification": {
+          "n": 20,
+          "rules_accuracy": 1.0,
+          "below_threshold": 0.0,
+          "accuracy_when_sure": 1.0,
+          "accuracy_when_unsure": null,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "code": {
+          "n": 14,
+          "rules_accuracy": 1.0,
+          "below_threshold": 1.0,
+          "accuracy_when_sure": null,
+          "accuracy_when_unsure": 1.0,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "extraction": {
+          "n": 12,
+          "rules_accuracy": 1.0,
+          "below_threshold": 0.0,
+          "accuracy_when_sure": 1.0,
+          "accuracy_when_unsure": null,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "summarization": {
+          "n": 12,
+          "rules_accuracy": 1.0,
+          "below_threshold": 0.0,
+          "accuracy_when_sure": 1.0,
+          "accuracy_when_unsure": null,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "ALL": {
+          "n": 90,
+          "rules_accuracy": 1.0,
+          "below_threshold": 0.37777777777777777,
+          "classifier_accuracy": null,
+          "classifier_calls": 0
+        }
+      },
+      "decision": {
+        "agent_tool": "off",
+        "chat": "off",
+        "classification": "off",
+        "code": "off",
+        "extraction": "off",
+        "summarization": "off"
+      }
+    },
+    "natural (no cue words)": {
+      "report": {
+        "agent_tool": {
+          "n": 8,
+          "rules_accuracy": 1.0,
+          "below_threshold": 0.0,
+          "accuracy_when_sure": 1.0,
+          "accuracy_when_unsure": null,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "chat": {
+          "n": 8,
+          "rules_accuracy": 1.0,
+          "below_threshold": 1.0,
+          "accuracy_when_sure": null,
+          "accuracy_when_unsure": 1.0,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {}
+        },
+        "classification": {
+          "n": 8,
+          "rules_accuracy": 0.0,
+          "below_threshold": 1.0,
+          "accuracy_when_sure": null,
+          "accuracy_when_unsure": 0.0,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {
+            "classification->chat": 7,
+            "classification->code": 1
+          }
+        },
+        "code": {
+          "n": 8,
+          "rules_accuracy": 0.125,
+          "below_threshold": 1.0,
+          "accuracy_when_sure": null,
+          "accuracy_when_unsure": 0.125,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {
+            "code->chat": 7
+          }
+        },
+        "extraction": {
+          "n": 8,
+          "rules_accuracy": 0.0,
+          "below_threshold": 1.0,
+          "accuracy_when_sure": null,
+          "accuracy_when_unsure": 0.0,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {
+            "extraction->chat": 8
+          }
+        },
+        "summarization": {
+          "n": 8,
+          "rules_accuracy": 0.0,
+          "below_threshold": 1.0,
+          "accuracy_when_sure": null,
+          "accuracy_when_unsure": 0.0,
+          "classifier_accuracy": null,
+          "classifier_calls": 0,
+          "classifier_failed": 0,
+          "confusions": {
+            "summarization->chat": 8
+          }
+        },
+        "ALL": {
+          "n": 48,
+          "rules_accuracy": 0.3541666666666667,
+          "below_threshold": 0.8333333333333334,
+          "classifier_accuracy": null,
+          "classifier_calls": 0
+        }
+      },
+      "decision": {
+        "agent_tool": "off",
+        "chat": "off",
+        "classification": "needs a live run",
+        "code": "needs a live run",
+        "extraction": "needs a live run",
+        "summarization": "needs a live run"
+      }
+    }
+  },
+  "classifier_stats": {}
+}
