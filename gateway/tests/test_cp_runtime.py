@@ -138,6 +138,7 @@ async def test_the_routes_need_the_token_and_do_not_exist_without_one(sink):
         assert ok.status_code == 200 and ok.json()["status"] == "completed"
         st = await c.get("/internal/control-plane/status", headers={"authorization": f"Bearer {TOKEN}"})
         assert st.status_code == 200 and st.json()["runs"][0]["status"] == "completed"
+        assert st.json()["stale"] is False and st.json()["last_success_at"]
     async with make_gateway(sink_obj=sink, sink="postgres", database_url=dsn, control_plane_token="short") as (c, _):
         assert (await c.post("/internal/control-plane/tick")).status_code == 404  # too short a token: not mounted
     async with make_gateway() as (c, _):
@@ -162,3 +163,19 @@ async def test_scores_can_be_read_back_filtered(sink):
     assert [r["evaluator"] for r in await store.scores_for(evaluator_prefix="judge")] == ["judge:x"]
     assert [r["source"] for r in await store.scores_for(source="traffic")] == ["traffic"]
     assert len(await store.scores_for(hours=1)) == 2
+
+
+async def test_status_is_stale_until_a_run_completes_and_again_when_it_gets_old(sink):
+    dsn = os.environ["TEST_DATABASE_URL"]
+    async with sink.pool.connection() as conn:
+        for t in ("control_plane_runs", "control_plane_state"):
+            await conn.execute(f"DELETE FROM {t}")
+    auth = {"authorization": f"Bearer {TOKEN}"}
+    async with make_gateway(sink_obj=sink, sink="postgres", database_url=dsn, control_plane_token=TOKEN) as (c, _):
+        st = (await c.get("/internal/control-plane/status", headers=auth)).json()
+        assert st["stale"] is True and st["last_success_at"] is None  # nothing has run yet
+        assert (await c.post("/internal/control-plane/tick?wait=true", headers=auth)).json()["status"] == "completed"
+        assert (await c.get("/internal/control-plane/status", headers=auth)).json()["stale"] is False
+        async with sink.pool.connection() as conn:
+            await conn.execute("UPDATE control_plane_runs SET finished_at = now() - interval '3 hours'")
+        assert (await c.get("/internal/control-plane/status", headers=auth)).json()["stale"] is True
