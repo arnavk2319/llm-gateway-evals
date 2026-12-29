@@ -10,6 +10,7 @@ export const dynamic = "force-dynamic";
 const MESSAGES: Record<string, string> = {
   invalid: "Wrong email or password, or the account is temporarily locked.",
   unavailable: "The gateway is unreachable. Try again in a moment.",
+  limited: "Too many attempts from this address. Try again in ten minutes.",
   unconfigured: "Dashboard login is not configured on this deployment.",
 };
 

@@ -62,6 +62,11 @@ class Settings(BaseSettings):
     bad_key_limit: int = 30
     bad_key_window_s: float = 300.0
     trusted_proxy_hops: int = 1
+    # Attempts per client address, counted for the dashboard's sign-up, login and password-reset forms (the dashboard
+    # asks the gateway, which holds the counters). 0 turns a limit off.
+    signup_per_hour: int = 5
+    login_per_10min: int = 20
+    forgot_per_hour: int = 5
     # Browser origins allowed to call the gateway directly (comma-separated). Empty means none: server-to-server only.
     cors_origins: str = ""
     user_daily_requests: int = 0

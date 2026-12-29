@@ -14,6 +14,7 @@ const MESSAGES: Record<string, string> = {
   invalid: `Enter a valid email and a password of at least ${PASSWORD_MIN} characters.`,
   taken: "That email can't be used. Try signing in instead.",
   unavailable: "The gateway is unreachable. Try again in a moment.",
+  limited: "Too many attempts from this address. Try again in an hour.",
   unconfigured: "Dashboard login is not configured on this deployment.",
 };
 
@@ -22,7 +23,7 @@ export default async function Signup({ searchParams }: { searchParams: Promise<R
   const cfg = signupConfig();
   const error = sp.error ? (MESSAGES[sp.error] ?? "Sign-up failed.") : null;
   return (
-    <AuthShell side="steps" foot="By creating an account you agree to keep your keys private.">
+    <AuthShell side="steps" foot={<>By creating an account you agree to the <Link href="/terms" className="a">terms</Link> and have read the <Link href="/privacy" className="a">privacy notice</Link>.</>}>
       {cfg.mode === "closed" ? (
         <>
           <div>

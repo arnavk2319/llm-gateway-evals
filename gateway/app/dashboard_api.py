@@ -22,6 +22,7 @@ from .control_plane import reports
 from .dashboard_store import SEVERITIES, DashboardStore
 from .policy import Policy
 from .policy_registry import PolicyRegistry, diff_policies, fingerprint
+from .ratelimit import SlidingWindow
 
 log = logging.getLogger("gateway.dashboard")
 
@@ -142,6 +143,11 @@ class LabelBody(_Body):
     note: str | None = Field(default=None, max_length=500)
 
 
+class LimitHit(_Body):
+    action: Literal["signup", "login", "forgot"]
+    ip: str = Field(min_length=1, max_length=64)
+
+
 class Adopt(_Body):
     by: str | None = Field(default=None, max_length=80)
 
@@ -178,6 +184,18 @@ def build_router(settings: Settings) -> APIRouter:
         return PolicyRegistry(_sink(request))
 
     router = APIRouter(prefix="/dashboard/v1", tags=["dashboard"])
+    limiters = {
+        "signup": SlidingWindow(settings.signup_per_hour, 3600.0),
+        "login": SlidingWindow(settings.login_per_10min, 600.0),
+        "forgot": SlidingWindow(settings.forgot_per_hour, 3600.0),
+    }
+
+    @router.post("/limits/hit")
+    async def limits_hit(body: LimitHit, request: Request):
+        """Count one attempt from a client address on a public form. Needs the token, not the database."""
+        _check_token(request)
+        allowed, wait = limiters[body.action].hit(body.ip)
+        return JSONResponse({"data": {"allowed": allowed, "retryAfter": wait}})
 
     def ok(data: Any, status: int = 200) -> JSONResponse:
         return JSONResponse(data, status_code=status, headers={"cache-control": "no-store"})
