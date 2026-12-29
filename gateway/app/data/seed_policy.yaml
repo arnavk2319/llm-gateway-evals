@@ -218,7 +218,7 @@ safety:
     empty: fallback          # fallback | allow: a reply with no text and no tool call
     markup: defang           # defang | allow: script-like HTML, javascript: links and auto-fetching images are made inert (code blocks are left alone)
     tool_calls: declared_only  # declared_only | allow: a reply may only call tools the request declared
-    stream: off              # off | buffer: buffer holds streamed text to line and tag boundaries (about one line of latency) and applies the checks above; a stream cannot fall back, so secrets are redacted and an undeclared tool call ends the stream with an error
+    stream: "off"            # "off" | buffer (quote off: bare off is a YAML boolean): buffer holds streamed text to line and tag boundaries (about one line of latency) and applies the checks above; a stream cannot fall back, so secrets are redacted and an undeclared tool call ends the stream with an error
 
 llm_classify:
   enabled: false

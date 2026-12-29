@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 log = logging.getLogger("gateway.policy")
 
@@ -119,6 +119,11 @@ class OutputSafety(BaseModel):
     # checks (adds latency of about one line); off: streamed replies get the input checks only. A stream cannot fall
     # back to another model, so a leaked secret is redacted and an undeclared tool call ends the stream with an error.
     stream: Literal["buffer", "off"] = "off"
+
+    @field_validator("stream", mode="before")
+    @classmethod
+    def _yaml_booleans(cls, v: object) -> object:
+        return {False: "off", True: "buffer"}.get(v, v) if isinstance(v, bool) else v  # YAML reads a bare off/on as a boolean
 
 
 class Balance(BaseModel):

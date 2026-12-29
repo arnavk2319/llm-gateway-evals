@@ -188,3 +188,10 @@ async def test_streamed_replies_are_untouched_when_the_policy_says_off(tmp_path,
     async with make_gateway(policy_path=p) as (c, _):
         _, body = await stream(c, "*=markup")
         assert "<script>" in streamed_text(body)  # unchanged default: input checks only, as documented
+
+
+def test_a_bare_yaml_off_or_on_is_understood():
+    import yaml
+
+    assert Safety.model_validate(yaml.safe_load("output:\n  stream: off")).output.stream == "off"
+    assert Safety.model_validate(yaml.safe_load("output:\n  stream: on")).output.stream == "buffer"
