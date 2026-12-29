@@ -113,6 +113,7 @@ class Settings(BaseSettings):
     cp_settle_s: float = 5.0  # newest seconds left alone so in-flight event writes are not skipped
     # Kill switch: ignore any canary policy and serve everyone the active one (GATEWAY_DISABLE_CANARY=1).
     disable_canary: bool = False
+    flags_ttl_s: float = Field(default=5.0, ge=0.0)  # how long an instance trusts the runtime kill-switch flags (ticket #78)
     cp_golden_calls_per_tick: int = 150  # model calls the golden runner may make in one tick
     # Golden "python" items execute model-written code (sandboxed, see control_plane/golden.py). Off unless you opt in.
     golden_exec_code: bool = False

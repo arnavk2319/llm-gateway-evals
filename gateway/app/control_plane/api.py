@@ -35,7 +35,8 @@ def build_router(settings: Settings) -> APIRouter:
         cp = plane(request)
         trig = trigger if trigger in ("cron", "manual") else "cron"
         res = await (cp.tick(trig) if wait else cp.start(trig))
-        code = 409 if res.status == "busy" else (200 if wait else 202)
+        # "paused" is a deliberate state, not a failure: answer 200 so the cron job does not alarm (ticket #78)
+        code = 409 if res.status == "busy" else (200 if wait or res.status == "paused" else 202)
         return JSONResponse({"run_id": res.run_id, "status": res.status}, status_code=code)
 
     @router.get("/status")
