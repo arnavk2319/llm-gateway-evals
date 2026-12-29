@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   const user = await currentUser();
   if (!user) return NextResponse.redirect(new URL("/login?next=%2Frouting%2Fpolicy", req.url), 303);
   if (user.role !== "admin") return new Response("forbidden", { status: 403 });
-  const back = (notice: string) => NextResponse.redirect(new URL(`/routing/policy?notice=${encodeURIComponent(notice)}`, req.url), 303);
+  const back = (notice: string) => NextResponse.redirect(new URL(`/admin/policy?notice=${encodeURIComponent(notice)}`, req.url), 303);
   const r = await adoptPolicyFile(user.email).catch(() => null);
   if (!r) return back("unreachable");
   return back(r.ok ? "adopt-ok" : `refused:${r.message}`);

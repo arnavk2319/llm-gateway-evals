@@ -26,3 +26,10 @@ test("breadcrumbs name the group, the page and a detail id", () => {
   assert.deepEqual(crumbsFor("/account"), ["Account"]);
   assert.deepEqual(crumbsFor("/nowhere"), []);
 });
+
+test("the policy registry lives in the admin group (ticket #13)", () => {
+  const admin = GROUPS.find((g) => g.id === "admin")!;
+  assert.ok(admin.items.some((i) => i.href === "/admin/policy"));
+  assert.equal(GROUPS.flatMap((g) => g.items).some((i) => i.href.startsWith("/routing/policy")), false);
+  assert.deepEqual(crumbsFor("/admin/policy/7"), ["Admin", "Policy versions", "7"]);
+});

@@ -25,6 +25,9 @@ const nextConfig: NextConfig = {
       { source: "/logs", destination: "/traffic/logs", permanent: false },
       { source: "/logs/run/:runId", destination: "/traffic/runs/:runId", permanent: false },
       { source: "/keys", destination: "/access/keys", permanent: false },
+      // Policy versions moved from Routing into the admin panel (ticket #13).
+      { source: "/routing/policy", destination: "/admin/policy", permanent: false },
+      { source: "/routing/policy/:version", destination: "/admin/policy/:version", permanent: false },
     ];
   },
   async headers() {
