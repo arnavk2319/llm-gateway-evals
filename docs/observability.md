@@ -58,6 +58,7 @@ validation) are not traced, as they have no span in the store either.
 | `gateway.inflight` | gauge | requests in flight on this instance (the gateway has no queue; this is the depth that matters) |
 | `gateway.circuits.open` | gauge | provider and model circuits not closed |
 | `gateway.flags.active` | gauge | kill switches that are on |
+| `gateway.jobs.queued` | gauge | async jobs waiting for a worker (the queue depth; 0 when jobs are off) |
 | `gateway.control_plane.lag` (s) | gauge | seconds since the control plane last completed a run (absent until one has) |
 
 Suggested alerts: `gateway.control_plane.lag` above `GATEWAY_CP_STALE_AFTER_H`; `gateway.circuits.open` above 0 for 10

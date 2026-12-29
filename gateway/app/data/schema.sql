@@ -299,3 +299,29 @@ CREATE TABLE IF NOT EXISTS judge_calibration (
   computed_at  timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (evaluator, version)
 );
+
+-- Optional async jobs (ticket #80): a chat request accepted now and run in the background. The request and the
+-- result hold prompts and replies, so a job is deleted at expires_at (default 24 h after it was created) and with
+-- its owner's account. The owner is the account (usr_...) or, for a key with no account, "key:<id>" / "name:<name>".
+-- The worker claims a job with a lease; a job whose lease lapsed is put back in the queue (resumable).
+CREATE TABLE IF NOT EXISTS jobs (
+  id              text PRIMARY KEY,
+  owner           text NOT NULL,
+  status          text NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','succeeded','failed','canceled')),
+  request         jsonb NOT NULL,
+  headers         jsonb NOT NULL DEFAULT '{}'::jsonb,   -- the few x-* labels worth keeping (run id, task type, ...), never credentials
+  principal       jsonb NOT NULL,                       -- who the job runs as; the key's hash is kept to recheck it, never the key
+  idempotency_key text,
+  result          jsonb,
+  error           jsonb,
+  attempts        integer NOT NULL DEFAULT 0,
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  started_at      timestamptz,
+  finished_at     timestamptz,
+  lease_until     timestamptz,
+  expires_at      timestamptz NOT NULL
+);
+CREATE INDEX IF NOT EXISTS jobs_owner_idx ON jobs (owner, created_at DESC);
+CREATE INDEX IF NOT EXISTS jobs_queue_idx ON jobs (created_at) WHERE status IN ('queued','running');
+CREATE INDEX IF NOT EXISTS jobs_expiry_idx ON jobs (expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS jobs_idem_idx ON jobs (owner, idempotency_key) WHERE idempotency_key IS NOT NULL;

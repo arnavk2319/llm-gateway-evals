@@ -118,6 +118,16 @@ class Settings(BaseSettings):
     # Golden "python" items execute model-written code (sandboxed, see control_plane/golden.py). Off unless you opt in.
     golden_exec_code: bool = False
 
+    # --- async jobs (ticket #80). Off unless enabled; needs Postgres and a long-running instance (a worker loop).
+    jobs_enabled: bool = False
+    jobs_workers: int = Field(default=2, ge=1, le=32)  # jobs one instance runs at once
+    jobs_max_active_per_user: int = Field(default=5, ge=1)  # queued + running per owner; more is refused with 429
+    jobs_max_queued: int = Field(default=500, ge=1)  # whole queue; more is refused with 503
+    jobs_ttl_h: float = Field(default=24.0, gt=0)  # a job and its result are deleted this long after creation
+    jobs_deadline_s: float = Field(default=300.0, gt=0)  # one attempt's wall-clock limit
+    jobs_max_attempts: int = Field(default=3, ge=1)  # a job whose worker died is retried this many times in all
+    jobs_poll_s: float = Field(default=2.0, gt=0)
+
     # --- observability
     sentry_dsn: str | None = Field(
         default=None, validation_alias=AliasChoices("SENTRY_DSN", "GATEWAY_SENTRY_DSN")

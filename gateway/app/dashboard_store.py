@@ -155,8 +155,12 @@ class DashboardStore:
         content = await self._all(
             "SELECT span_id, captured_at, expires_at, messages, reply, tool_calls FROM span_content WHERE user_id = %s "
             "ORDER BY captured_at DESC LIMIT %s", [user_id, max_content + 1])
+        jobs = await self._all(
+            "SELECT id, status, attempts, created_at, finished_at, expires_at, request, result, error FROM jobs "
+            "WHERE owner = %s ORDER BY created_at DESC LIMIT 200", [user_id])
         return {
-            "exported_at": iso(datetime.now(UTC)), "account": {**u, "created_at": iso(u["created_at"]), "last_login_at": iso(u["last_login_at"]),
+            "exported_at": iso(datetime.now(UTC)), "async_jobs": [{**j, "created_at": iso(j["created_at"]), "finished_at": iso(j["finished_at"]),
+                                                                 "expires_at": iso(j["expires_at"])} for j in jobs], "account": {**u, "created_at": iso(u["created_at"]), "last_login_at": iso(u["last_login_at"]),
                                                               "email_verified_at": iso(u["email_verified_at"])},
             "api_keys": [{**k, "expires_at": iso(k["expires_at"]), "created_at": iso(k["created_at"]), "last_used_at": iso(k["last_used_at"])} for k in keys],
             "requests": [{**r, "created_at": iso(r["created_at"])} for r in spans[:max_spans]], "requests_truncated": len(spans) > max_spans,
@@ -175,6 +179,7 @@ class DashboardStore:
             counts: dict[str, int] = {}
             for name, q in (
                 ("captured_content", "DELETE FROM span_content WHERE user_id = %s"),
+                ("jobs", "DELETE FROM jobs WHERE owner = %s"),
                 ("requests", "DELETE FROM spans WHERE user_id = %s"),
                 ("runs", "DELETE FROM runs r WHERE r.user_id = %s AND NOT EXISTS (SELECT 1 FROM spans s WHERE s.run_id = r.run_id)"),
                 ("log_events", "DELETE FROM log_events WHERE user_id = %s"),
