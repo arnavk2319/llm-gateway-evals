@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { sameOrigin, sessionCookie } from "@/lib/auth";
+import { limited } from "@/lib/abuse";
 import { normalizeEmail } from "@/lib/accounts";
 import { burnPasswordCheck, PASSWORD_MAX, verifyPassword } from "@/lib/password";
 import { authConfig, safeNext } from "@/lib/session";
@@ -15,6 +16,7 @@ export async function POST(req: Request) {
     NextResponse.redirect(new URL(`/login?error=${error}&next=${encodeURIComponent(next)}`, req.url), 303);
 
   if (!authConfig().ok) return back("unconfigured");
+  if (await limited("login", req)) return back("limited");
 
   const email = normalizeEmail(form?.get("email"));
   const password = String(form?.get("password") ?? "");
