@@ -141,7 +141,12 @@ DATABASE_URL='<neon owner connection string>' uv run python scripts/migrate.py
 | gateway | `GATEWAY_DASHBOARD_TOKEN` | 32+ random characters; enables the dashboard API (`openssl rand -hex 32`) |
 | gateway | `GATEWAY_ADMIN_HASH_KEY`, `GATEWAY_ADMIN_EMAIL_HASHES` | who may be an admin: a secret key (32+ characters) and the keyed hashes of the admin addresses, made with `scripts/admin.py hash <email>`; unset means nobody is an admin |
 | gateway | `GATEWAY_MAX_INFLIGHT` | requests one instance works on at once (default 256; 0 removes the cap); beyond it requests get a fast 503 with `Retry-After` |
-| gateway | `GATEWAY_USER_DAILY_REQUESTS` | requests one user may make per UTC day across all their keys, counted per instance (default 0: no limit); a stopgap against one user using a shared free-tier allowance |
+| gateway | `GATEWAY_USER_DAILY_REQUESTS` | requests one user may make per UTC day across all their keys, counted from the stored records so it survives restarts and holds across instances (default 0: no limit) |
+| gateway | `GATEWAY_USER_MONTHLY_REQUESTS`, `GATEWAY_USER_DAILY_TOKENS` | the same for requests in the last 30 days and for tokens per UTC day (default 0: no limit) |
+| gateway | `GATEWAY_RETENTION_DAYS` | how long request records and logs are kept (default 30; 0 keeps everything) |
+| gateway | `GATEWAY_BAD_KEY_LIMIT`, `GATEWAY_BAD_KEY_WINDOW_S`, `GATEWAY_TRUSTED_PROXY_HOPS` | failed authentications allowed per client address (default 30 per 300 s, 0 turns it off) and how many proxies sit in front (default 1, as on Render) |
+| gateway | `GATEWAY_SIGNUP_PER_HOUR`, `GATEWAY_LOGIN_PER_10MIN`, `GATEWAY_FORGOT_PER_HOUR` | attempts per client address on the dashboard's public forms (defaults 5, 20, 5; 0 turns one off) |
+| gateway | `GATEWAY_CORS_ORIGINS` | comma-separated browser origins allowed to call the gateway (default none: server to server only) |
 | gateway | `GATEWAY_DOCS_ENABLED` | serve `/docs` and `/openapi.json` (default: only when authentication is off) |
 | gateway | `GATEWAY_ENVIRONMENT` | `production`, `dev`, ... (shown in Sentry) |
 | gateway | `SENTRY_DSN` | DSN of a Sentry project (optional) |
