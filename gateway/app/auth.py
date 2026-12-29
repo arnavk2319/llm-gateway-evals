@@ -228,6 +228,17 @@ class Authenticator:
         await self._check_quota(principal)
         return principal
 
+    async def key_still_valid(self, key_hash: str) -> bool:
+        """Whether an API key (by hash) is still active, its owner enabled and it unexpired. For work that outlives the
+        request that authenticated it (async jobs). Raises AuthError(503) when the credential store is unreachable."""
+        rec = await self._lookup(key_hash)
+        if rec is None or rec.get("status") != "active" or rec.get("user_disabled"):
+            return False
+        exp = rec.get("expires_at")
+        if isinstance(exp, (int, float)):
+            exp = datetime.fromtimestamp(exp, tz=UTC)
+        return exp is None or exp > datetime.now(UTC)
+
     def _env_key(self, token: str) -> Principal:
         h = hash_key(token)
         for env_hash, name in self._env_keys.items():

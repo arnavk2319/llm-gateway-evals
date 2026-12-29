@@ -29,7 +29,7 @@ SERVICE = "llm-gateway"
 
 class Telemetry:
     def __init__(self, tracer_provider: Any, meter_provider: Any, *, inflight: Callable[[], int], open_circuits: Callable[[], int],
-                 flags_on: Callable[[], int]) -> None:
+                 flags_on: Callable[[], int], jobs_queued: Callable[[], int] = lambda: 0) -> None:
         self._tp, self._mp = tracer_provider, meter_provider
         self._tracer = tracer_provider.get_tracer(SERVICE)
         meter = meter_provider.get_meter(SERVICE)
@@ -42,6 +42,7 @@ class Telemetry:
         meter.create_observable_gauge("gateway.inflight", callbacks=[lambda _o: [self._obs(inflight())]], description="requests in flight")
         meter.create_observable_gauge("gateway.circuits.open", callbacks=[lambda _o: [self._obs(open_circuits())]], description="open circuits")
         meter.create_observable_gauge("gateway.flags.active", callbacks=[lambda _o: [self._obs(flags_on())]], description="kill switches that are on")
+        meter.create_observable_gauge("gateway.jobs.queued", callbacks=[lambda _o: [self._obs(jobs_queued())]], description="async jobs waiting for a worker (queue depth)")
         meter.create_observable_gauge("gateway.control_plane.lag", unit="s", callbacks=[self._cp_lag],
                                       description="seconds since the control plane last completed a run")
 
@@ -134,7 +135,7 @@ def _sentry_trace_id() -> str | None:
 
 
 def init_telemetry(settings: Settings, *, inflight: Callable[[], int], open_circuits: Callable[[], int], flags_on: Callable[[], int],
-                   span_exporter: Any = None, metric_reader: Any = None) -> Telemetry | None:
+                   jobs_queued: Callable[[], int] = lambda: 0, span_exporter: Any = None, metric_reader: Any = None) -> Telemetry | None:
     """Start exporting when an OTLP endpoint is set (or exporters are injected, which tests do). None means off."""
     if not (settings.otel_endpoint or span_exporter is not None):
         return None
@@ -166,7 +167,7 @@ def init_telemetry(settings: Settings, *, inflight: Callable[[], int], open_circ
                                                  export_interval_millis=int(settings.otel_metrics_interval_s * 1000))]
     mp = MeterProvider(resource=resource, metric_readers=readers)
     log.info("OpenTelemetry export is on")
-    return Telemetry(tp, mp, inflight=inflight, open_circuits=open_circuits, flags_on=flags_on)
+    return Telemetry(tp, mp, inflight=inflight, open_circuits=open_circuits, flags_on=flags_on, jobs_queued=jobs_queued)
 
 
 async def watch_control_plane(cp: Any, telemetry: Telemetry, interval_s: float = 30.0) -> None:

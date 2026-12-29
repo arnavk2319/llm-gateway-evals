@@ -278,7 +278,7 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
                 update.update(policy=policy, policy_version=policy.version, policy_status_served="canary",
                               deadline=now + policy.retry.deadline_s, retry_budget=policy.retry.max_attempts)
         try:
-            principal = await deps.auth.authenticate(h.get("authorization"), h.get("x-gateway-client-ip") or None)
+            principal = state.get("principal") or await deps.auth.authenticate(h.get("authorization"), h.get("x-gateway-client-ip") or None)
         except AuthError as e:
             update["error"] = _err(e.status, e.error, e.description, error_class=e.error_class,
                                    headers=e.headers)

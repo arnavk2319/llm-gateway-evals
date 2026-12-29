@@ -49,6 +49,12 @@ export default function Privacy() {
           approved for it. Turning it off deletes everything stored so far.
         </p>
 
+        <h2 style={H2}>Optional: background jobs</h2>
+        <p>
+          If the gateway offers background jobs and you use them, the request and its result are stored so you can fetch
+          them later, and are deleted 24 hours after you submit the job, or when you delete the account.
+        </p>
+
         <h2 style={H2}>How long</h2>
         <p>Request records and logs are deleted after 30 days. Account details stay until you delete the account.</p>
 

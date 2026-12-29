@@ -151,6 +151,7 @@ DATABASE_URL='<neon owner connection string>' uv run python scripts/migrate.py
 | gateway | `GATEWAY_ENVIRONMENT` | `production`, `dev`, ... (shown in Sentry) |
 | gateway | `SENTRY_DSN` | DSN of a Sentry project (optional) |
 | gateway | `GATEWAY_OTEL_ENDPOINT` | OTLP/HTTP collector URL; traces and metrics are exported only when set (needs `uv sync --extra otel`; see `docs/observability.md`) |
+| gateway | `GATEWAY_JOBS_ENABLED` | `1` turns on async jobs (`POST /v1/jobs`); needs Postgres and a long-running instance. Tuning: `GATEWAY_JOBS_WORKERS` (2), `_JOBS_MAX_ACTIVE_PER_USER` (5), `_JOBS_MAX_QUEUED` (500), `_JOBS_TTL_H` (24), `_JOBS_DEADLINE_S` (300), `_JOBS_MAX_ATTEMPTS` (3) |
 | gateway | `GATEWAY_FLAGS_TTL_S` | seconds an instance trusts the kill-switch flags (default 5) |
 | gateway | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | provider keys (optional; the mock provider works without them) |
 | gateway | `GATEWAY_DISABLE_MOCK` | `1` once real providers are configured |

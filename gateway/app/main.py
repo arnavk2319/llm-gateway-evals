@@ -21,7 +21,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from . import capture, observability
 from .audit import AuditMiddleware
-from .auth import Authenticator, AuthError
+from .auth import KEY_PREFIX, Authenticator, AuthError, Principal, hash_key
 from .config import ENV_FILES, Settings
 from .control_plane.api import build_router as build_control_plane_router
 from .control_plane.evaluation import make_eval_nodes
@@ -36,6 +36,8 @@ from .flags import FlagStore
 from .graph.build import build_graph
 from .graph.nodes import Deps
 from .idempotency import IdempotencyCache, namespace
+from .jobs import JobStore, JobWorker
+from .jobs import build_router as build_jobs_router
 from .lineage import Lineage
 from .load import LoadTracker, RetryBudget
 from .policy import PolicyStore
@@ -65,6 +67,7 @@ class Runtime:
     tasks: set[asyncio.Task] = field(default_factory=set)
     control_plane: ControlPlane | None = None
     telemetry: Telemetry | None = None
+    jobs: JobWorker | None = None
 
 
 def _usage_from_body(body: dict[str, Any] | None) -> tuple[dict[str, int], int]:
@@ -224,6 +227,38 @@ def create_app(
     settings = settings or Settings()
     observability.init_sentry(settings, **(sentry_overrides or {}))
 
+    async def run_job(job: dict[str, Any]) -> tuple[str, Any]:
+        """Run one async job through the same graph as a request, as the identity that submitted it (ticket #80)."""
+        rt: Runtime = app.state.rt
+        p = job["principal"]
+        if p.get("key_hash") and not await rt.deps.auth.key_still_valid(p["key_hash"]):
+            return "error", {"status": 401, "body": {"error": {
+                "message": "the credential that submitted this job is no longer valid", "type": "invalid_request_error", "code": "credential_revoked"}}}
+        principal = Principal(
+            name=p["name"], key_id=p["key_id"], auth_method=p["auth_method"], allowed_models=p["allowed_models"],
+            rate_limit_per_min=p["rate_limit_per_min"], user_id=p["user_id"], eval_sampling=p["eval_sampling"])
+        headers = {"x-run-id": job["id"], **job["headers"], "x-gateway-client-ip": ""}
+        state: dict[str, Any] = {"request": ChatRequest.model_validate(job["request"]), "headers": headers, "origin": "external",
+                                 "timings": {}, "principal": principal}
+        if not rt.deps.load.enter():
+            return "busy", None
+        t0 = time.perf_counter()
+        try:
+            final_state = await rt.graph.ainvoke(state, config={"recursion_limit": 60})
+        finally:
+            rt.deps.load.leave()
+        graph_ms = (time.perf_counter() - t0) * 1000
+        final = final_state["final"]
+        if final["kind"] == "json":
+            usage, chars = _usage_from_body(final["body"])
+            await _emit(rt, final_state, graph_ms=graph_ms, usage=usage, completion_chars=chars)
+            return "ok", final["body"]
+        if final["kind"] == "error":
+            await _emit(rt, final_state, graph_ms=graph_ms)
+            return "error", {"status": final["status"], "body": final["body"]}
+        await final["handle"].aclose()  # a stream cannot be a job (submit refuses it); never leave one open
+        return "error", {"status": 500, "body": {"error": {"message": "a job produced a stream", "type": "server_error", "code": "internal_error"}}}
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         client = httpx.AsyncClient(limits=httpx.Limits(max_connections=100, max_keepalive_connections=20))
@@ -258,11 +293,16 @@ def create_app(
             )
             ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
+        jobs_task = None
+        if settings.jobs_enabled and pool is not None:
+            app.state.rt.jobs = JobWorker(JobStore(pool), run_job, settings)
+            jobs_task = asyncio.create_task(app.state.rt.jobs.run_forever())
         telemetry = init_telemetry(
             settings, inflight=lambda: int(deps.load.snapshot()["global_inflight"]),
             open_circuits=lambda: sum(1 for group in deps.health.snapshot().values() for c in group.values() if c["state"] != "closed"),
             flags_on=lambda: sum(map(len, (flags.cached.disabled_providers, flags.cached.disabled_models)))
             + int(flags.cached.canary_off) + int(flags.cached.control_plane_paused),
+            jobs_queued=lambda: app.state.rt.jobs.queued if app.state.rt.jobs is not None else 0,
             span_exporter=span_exporter, metric_reader=metric_reader,
         )
         app.state.rt.telemetry = telemetry
@@ -271,10 +311,12 @@ def create_app(
         lag_task = (asyncio.create_task(watch_control_plane(app.state.rt.control_plane, telemetry))
                     if telemetry is not None and app.state.rt.control_plane is not None else None)
         yield
-        for t in (probe_task, usage_task, lag_task):
+        if app.state.rt.jobs is not None:
+            await app.state.rt.jobs.stop()  # running jobs go back in the queue
+        for t in (probe_task, usage_task, lag_task, jobs_task):
             if t is not None:
                 t.cancel()
-        await asyncio.gather(*(t for t in (probe_task, usage_task, lag_task) if t is not None), return_exceptions=True)
+        await asyncio.gather(*(t for t in (probe_task, usage_task, lag_task, jobs_task) if t is not None), return_exceptions=True)
         if telemetry is not None:
             telemetry.shutdown()
         await client.aclose()
@@ -297,6 +339,17 @@ def create_app(
 
     if settings.control_plane_enabled:  # off unless a 32+ character token is configured (ADR 0002)
         app.include_router(build_control_plane_router(settings))
+
+    if settings.jobs_enabled:  # optional async jobs (ticket #80); they also need Postgres at run time
+        async def authenticate_request(request: Request) -> Principal:
+            rt: Runtime = request.app.state.rt
+            return await rt.deps.auth.authenticate(request.headers.get("authorization"), client_ip(request, settings.trusted_proxy_hops))
+
+        def key_hash_of(request: Request) -> str | None:
+            token = (request.headers.get("authorization") or "")[7:].strip()
+            return hash_key(token) if token.startswith(KEY_PREFIX) else None
+
+        app.include_router(build_jobs_router(settings, authenticate_request, key_hash_of))
 
     @app.get("/healthz")
     async def healthz(request: Request):
