@@ -3,7 +3,7 @@ import Link from "next/link";
 import { LoadError, PageHead } from "@/components/ui";
 import { requireUser, scopeOf } from "@/lib/auth";
 import { ago, int } from "@/lib/format";
-import { listPolicies, shortRelease } from "@/lib/policies";
+import { getPolicyFileStatus, listPolicies, shortRelease, type PolicyFileStatus } from "@/lib/policies";
 import { getDashboard } from "@/lib/queries";
 
 export const metadata: Metadata = { title: "Policy versions" };
@@ -11,9 +11,14 @@ export const dynamic = "force-dynamic";
 
 const TONE: Record<string, string> = { active: "ok", draft: "warn" };
 
-export default async function PolicyPage() {
+const NOTICES: Record<string, string> = {
+  "adopt-ok": "Done. The policy file is now the active version.",
+  unreachable: "The gateway could not be reached.",
+};
+
+export default async function PolicyPage({ searchParams }: { searchParams: Promise<{ notice?: string }> }) {
   const user = await requireUser();
-  if (user.role === "admin") return <AdminVersions />;
+  if (user.role === "admin") return <AdminVersions notice={(await searchParams).notice} />;
 
   let policy;
   try {
@@ -46,10 +51,12 @@ export default async function PolicyPage() {
   );
 }
 
-async function AdminVersions() {
+async function AdminVersions({ notice }: { notice?: string }) {
   let versions;
+  let file: PolicyFileStatus | null = null;
   try {
     versions = await listPolicies();
+    file = await getPolicyFileStatus().catch(() => null);
   } catch (e) {
     return (
       <>
@@ -64,6 +71,12 @@ async function AdminVersions() {
         title="Policy versions"
         sub="Every routing policy the gateway has published. A change to the policy file becomes a new version when the gateway next starts."
       />
+      {notice ? (
+        <p role="status" className="pill ok" style={{ height: "auto", padding: "8px 12px", whiteSpace: "normal" }}>
+          {NOTICES[notice] ?? (notice.startsWith("refused:") ? notice.slice(8) : "That request was not valid.")}
+        </p>
+      ) : null}
+      {file?.differs ? <FileBanner file={file} /> : null}
       {versions.length === 0 ? (
         <div className="empty">No policy versions have been recorded yet.</div>
       ) : (
@@ -107,5 +120,26 @@ async function AdminVersions() {
         </section>
       )}
     </>
+  );
+}
+
+function FileBanner({ file }: { file: PolicyFileStatus }) {
+  const parts = [
+    file.modelsAdded?.length ? `adds ${file.modelsAdded.join(", ")}` : "",
+    file.modelsRemoved?.length ? `removes ${file.modelsRemoved.join(", ")}` : "",
+    file.modelsChanged?.length ? `changes ${file.modelsChanged.join(", ")}` : "",
+    file.otherSections?.length ? `differs in ${file.otherSections.join(", ")}` : "",
+  ].filter(Boolean);
+  return (
+    <div className="card" style={{ marginBottom: 16 }}>
+      <span className="pill warn">File differs</span>
+      <p style={{ margin: "8px 0 4px" }}>
+        The policy file in this deploy is not the active version (v{file.activeVersion}, published by {file.activeSource ?? "unknown"}). A deploy never replaces a
+        version someone published on purpose, so the file {parts.join("; ") || "differs"}.
+      </p>
+      <form method="post" action="/api/admin/policies/file/adopt">
+        <button type="submit" className="btn">Adopt the file as a new version</button>
+      </form>
+    </div>
   );
 }

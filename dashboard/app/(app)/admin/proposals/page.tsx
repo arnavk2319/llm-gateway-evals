@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { LoadError, PageHead } from "@/components/ui";
 import { requireAdmin } from "@/lib/auth";
-import { actionsFor, getProposals, stageLabel, type Proposal, type Rollout } from "@/lib/evaluation";
+import { actionsFor, getProposals, stageLabel, type Proposal, type Rollout, type ShadowCalls } from "@/lib/evaluation";
 import { ago, pct } from "@/lib/format";
 
 export const metadata: Metadata = { title: "Policy proposals" };
@@ -15,7 +15,7 @@ const NOTICES: Record<string, string> = {
   invalid: "That request was not valid.",
   unreachable: "The gateway could not be reached.",
 };
-const TONE: Record<string, string> = { ready: "ok", approved: "ok", rejected: "bad", needs_data: "warn" };
+const TONE: Record<string, string> = { ready: "ok", approved: "ok", rejected: "bad", rolled_back: "bad", promoted: "ok", needs_data: "warn" };
 
 function Actions({ version, actions }: { version: number; actions: string[] }) {
   if (actions.length === 0) return null;
@@ -31,6 +31,20 @@ function Actions({ version, actions }: { version: number; actions: string[] }) {
   );
 }
 
+function ShadowLine({ s }: { s?: ShadowCalls | null }) {
+  if (!s) return <p className="muted" style={{ margin: "4px 0" }}>Shadow calls: off.</p>;
+  if (s.scored === 0) return <p className="muted" style={{ margin: "4px 0" }}>Shadow calls: no captured requests could be re-run yet ({s.candidates} eligible).</p>;
+  const ci = s.delta_ci ? ` (95% ${signed(s.delta_ci[0])} to ${signed(s.delta_ci[1])})` : "";
+  const check = s.agrees === null ? "" : s.agrees ? " · agrees with the golden-set estimate" : " · disagrees with the golden-set estimate";
+  return (
+    <p className="muted" style={{ margin: "4px 0" }}>
+      Shadow calls: {s.scored} real calls on changed decisions, quality change {s.delta === null ? "–" : signed(s.delta)}{ci}{check}
+    </p>
+  );
+}
+
+const signed = (x: number) => `${x >= 0 ? "+" : "−"}${Math.abs(x).toFixed(3)}`;
+
 function Details({ p }: { p: Proposal }) {
   return (
     <>
@@ -40,6 +54,7 @@ function Details({ p }: { p: Proposal }) {
         {p.replay.retention !== null ? ` · keeps ${pct(p.replay.retention)} of quality` : ""}
         {` · ${pct(p.replay.changed_share)} routed differently`}
       </p>
+      <ShadowLine s={p.shadow_calls} />
       <ul style={{ margin: "4px 0", paddingLeft: 18 }}>
         {p.gates.map((g) => (
           <li key={g.name} className={g.passed === false ? "bad" : g.passed === null ? "warn" : ""}>

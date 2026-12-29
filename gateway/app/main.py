@@ -213,11 +213,11 @@ def create_app(
         if settings.control_plane_enabled and pool is not None:
             ctx = CPContext(
                 store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
-                budget_s=settings.cp_tick_budget_s,
+                budget_s=settings.cp_tick_budget_s, stale_after_h=settings.cp_stale_after_h,
                 extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
                         "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
             )
-            ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store)
+            ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
         yield
         await client.aclose()

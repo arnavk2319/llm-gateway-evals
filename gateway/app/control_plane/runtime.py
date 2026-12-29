@@ -10,6 +10,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from .. import observability
@@ -86,6 +87,12 @@ class ControlPlane:
         runs = await self.store.recent_runs(10)
         holder = await self.store.lease_holder()
         wm_at, _ = await self.store.get_watermark()
-        return {"running": holder is not None, "watermark": wm_at.isoformat(), "runs": [
+        done = [r for r in runs if r["status"] == "completed" and r["finished_at"]]
+        last_ok = max((r["finished_at"] for r in done), default=None)
+        age_h = (datetime.now(UTC) - last_ok).total_seconds() / 3600 if last_ok else None
+        stale = age_h is None or age_h > self.ctx.stale_after_h  # never completed counts as stale
+        return {"running": holder is not None, "watermark": wm_at.isoformat(),
+                "last_success_at": last_ok.isoformat() if last_ok else None, "stale": stale,
+                "stale_after_h": self.ctx.stale_after_h, "runs": [
             {**r, "started_at": r["started_at"].isoformat(),
              "finished_at": r["finished_at"].isoformat() if r["finished_at"] else None} for r in runs]}

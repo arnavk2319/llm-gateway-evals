@@ -45,10 +45,10 @@ export default async function QualityPage() {
 
       <div className="kpis">
         <Kpi label="Golden set" value={report.datasetVersion ?? "–"} sub="dataset version" />
-        <Kpi label="Last run" value={last ? last.status : "never"} sub={last ? `${ago(last.started_at)} · ${last.trigger}` : "no runs yet"} tone={last?.status === "failed" ? "bad" : undefined} />
+        <Kpi label="Last run" value={status?.stale ? "stale" : last ? last.status : "never"} sub={status?.stale ? (status.last_success_at ? `last success ${ago(status.last_success_at)}; expected every ${status.stale_after_h}h or less` : "no run has completed yet") : last ? `${ago(last.started_at)} · ${last.trigger}` : "no runs yet"} tone={status?.stale || last?.status === "failed" ? "bad" : undefined} />
         <Kpi
           label="Own-call cost"
-          value={mon?.internal_cost_share === null || mon?.internal_cost_share === undefined ? "–" : `${(mon.internal_cost_share * 100).toFixed(1)}%`}
+          value={mon?.internal_cost_share === null || mon?.internal_cost_share === undefined ? "–" : mon.internal_cost_share >= 1 ? `${mon.internal_cost_share.toFixed(1)}×` : `${(mon.internal_cost_share * 100).toFixed(1)}%`}
           sub={mon ? `${usd(mon.internal_shadow_cost_usd)} vs ${usd(mon.external_shadow_cost_usd)} customer, 24h` : "judges and golden runs"}
         />
       </div>

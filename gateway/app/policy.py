@@ -174,6 +174,9 @@ class RolloutConfig(BaseModel):
     min_retention: float = Field(default=0.97, ge=0.0, le=1.0)  # candidate quality / baseline quality, point estimate
     max_task_regression: float = Field(default=0.05, ge=0.0)  # no task may lose more than this much quality
     max_changed_share: float = Field(default=0.6, ge=0.0, le=1.0)  # share of requests routed differently
+    # Shadow calls (ADR 0005, estimator 3): real calls on a sample of changed decisions with captured content
+    shadow_calls_per_proposal: int = Field(default=12, ge=0, le=100)  # 0 turns the estimator off
+    shadow_calls_min: int = Field(default=8, ge=1)  # scored calls needed before the result counts as a gate
     # Stages
     shadow_min_requests: int = Field(default=100, ge=1)
     shadow_min_hours: float = Field(default=1.0, ge=0.0)
@@ -279,6 +282,23 @@ class PolicyStore:
                 if_active_is=parent,
             )
         )
+
+    @property
+    def file_policy(self) -> Policy:
+        return self._file_policy
+
+    async def adopt_file(self, active_version: int, who: str) -> int:
+        """Publish the policy file as the new active version on purpose (an admin chose to). Raises if the active
+        version changed meanwhile. The version is marked 'file_adopt', so a later deploy does not replace it."""
+        from .policy_registry import publish_meta
+
+        note = f"Adopted from the policy file by {who[:80]}"
+        version = int(await self._sink.save_policy(
+            self._file_policy.model_dump(mode="json"), status="active", created_by="file_adopt",
+            parent_version=active_version, meta=publish_meta(self._file_policy, "file_adopt", notes=note),
+            if_active_is=active_version))
+        await self.get(force=True)
+        return version
 
     async def _sync_file(self, active_version: int, active_body: dict[str, Any]) -> None:
         """Publish the policy file as a new version when its routing content differs from the active one.

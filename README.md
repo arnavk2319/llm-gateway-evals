@@ -152,3 +152,22 @@ DATABASE_URL='<neon owner connection string>' uv run python scripts/migrate.py
 Mark every value as secret. Open the dashboard, sign up with an admin address and the invite code, create a key under **API keys**, and call the gateway with it. Other users confirm their email address before they can create keys, and can reset a forgotten password by email.
 
 The dashboard returns `503` until `DASHBOARD_SESSION_SECRET` is set, and sign-up stays closed until an invite code is set or `SIGNUP_MODE=open`. Without `RESEND_API_KEY`, set `REQUIRE_EMAIL_VERIFICATION=false` and note that password reset cannot deliver mail.
+
+### Running the control plane (evaluation and policy loop)
+
+The control plane is dormant until a scheduler calls it. It runs inside the gateway; nothing else is deployed.
+
+1. Set `GATEWAY_CONTROL_PLANE_TOKEN` on the gateway (32+ random characters). Until then the `/internal/control-plane` routes do not exist.
+2. Create two **Render cron jobs** with the repository's `gateway` root directory (Python, no dependencies needed) and the same `GATEWAY_URL` and `GATEWAY_CONTROL_PLANE_TOKEN`:
+
+   | Job | Schedule | Command |
+   |---|---|---|
+   | control-plane-tick | `*/20 * * * *` | `python scripts/tick.py tick` |
+   | control-plane-check | `0 * * * *` | `python scripts/tick.py check` |
+
+   `tick` starts a run (about a minute per run on free tiers; it stops itself at `GATEWAY_CP_TICK_BUDGET_S`, default 240 s, and resumes next time). `check` fails when no run has completed for `GATEWAY_CP_STALE_AFTER_H` hours (default 2) or the newest run failed, so a stalled loop becomes a failed job and a notification. The dashboard's Quality page shows "stale" in the same case.
+3. Content capture (needed for judge scores on real traffic) is off until `GATEWAY_CAPTURE_CONTENT_RATE` is above 0 (try `0.05`). It stores a redacted sample only for requests made with an API key whose owner ticked "Help evaluate model quality" on the Account page, so it needs `GATEWAY_AUTH=required` (requests with no user are never captured). Stored text is deleted after `GATEWAY_CAPTURE_TTL_DAYS` (30) or when the user opts out.
+4. Golden-set runs spend provider quota (about `GATEWAY_CP_GOLDEN_CALLS_PER_TICK` = 150 calls per tick, throttled to half of each provider's `rpm_limit`). On free tiers lower that number or the schedule first. Golden items that run model-written code stay off unless `GATEWAY_GOLDEN_EXEC_CODE=1`.
+5. A person approves every policy proposal on **Admin > Policy proposals**; `GATEWAY_DISABLE_CANARY=1` is the kill switch that serves everyone the active policy.
+6. A version published through the API, the control plane (a promoted proposal) or **Adopt the file** is a deliberate choice, so a deploy never replaces it. When the policy file that shipped with a deploy differs from the active version (for example you added a model), **Routing > Policy versions** shows a "File differs" notice listing what changed, and an admin can adopt the file as a new version in one click (recorded as source `file_adopt` and in the policy audit trail). Adoption is refused while a rollout is in progress.
+7. Besides replaying traffic with golden-set quality, each proposal runs a small number of **real shadow calls** (`rollout.shadow_calls_per_proposal`, default 12, 0 turns it off): captured requests from opted-in users where the candidate would pick a different model are re-run on that model and scored like the original. The result is shown next to the golden-set estimate, and with at least `shadow_calls_min` (8) scored calls its lower bound must stay above `-max_task_regression` or the proposal is rejected. It costs provider quota and needs content capture.
