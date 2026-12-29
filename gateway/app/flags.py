@@ -74,6 +74,11 @@ class FlagStore:
     _loaded_at: float = 0.0
     _overlay: tuple[Policy, Flags, Policy] | None = None  # (source policy, flags, result)
 
+    @property
+    def cached(self) -> Flags:
+        """The last values read, without a database call (for gauges)."""
+        return self._flags
+
     async def current(self, *, force: bool = False) -> Flags:
         if self.store is None:
             return self._flags

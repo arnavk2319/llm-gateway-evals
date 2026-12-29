@@ -46,6 +46,7 @@ from .providers.registry import ProviderRegistry
 from .schemas import ChatRequest
 from .sinks import EventSink, MemorySink, make_sink
 from .stream_guard import guard_for
+from .telemetry import Telemetry, init_telemetry, watch_control_plane
 
 log = logging.getLogger("gateway")
 
@@ -63,6 +64,7 @@ class Runtime:
     idem: IdempotencyCache = field(default_factory=lambda: IdempotencyCache(300.0, 1000))
     tasks: set[asyncio.Task] = field(default_factory=set)
     control_plane: ControlPlane | None = None
+    telemetry: Telemetry | None = None
 
 
 def _usage_from_body(body: dict[str, Any] | None) -> tuple[dict[str, int], int]:
@@ -140,6 +142,8 @@ async def _emit(
                 state, latency_ms=latency_ms, graph_ms=graph_ms, usage=usage,
                 completion_chars=completion_chars, status=status, error_class=error_class,
             )
+            if rt.telemetry is not None:
+                rt.telemetry.record(span)
             if span.status == "ok" and capture.eligible(rt.settings, state):
                 span.content = capture.build_content(rt.settings, state)
             events = [span, *state.get("internal_spans", [])]
@@ -214,6 +218,8 @@ def create_app(
     settings: Settings | None = None,
     sink: EventSink | None = None,
     sentry_overrides: dict[str, Any] | None = None,
+    span_exporter: Any = None,  # tests inject an in-memory exporter; production uses GATEWAY_OTEL_ENDPOINT
+    metric_reader: Any = None,
 ) -> FastAPI:
     settings = settings or Settings()
     observability.init_sentry(settings, **(sentry_overrides or {}))
@@ -252,13 +258,25 @@ def create_app(
             )
             ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
+        telemetry = init_telemetry(
+            settings, inflight=lambda: int(deps.load.snapshot()["global_inflight"]),
+            open_circuits=lambda: sum(1 for group in deps.health.snapshot().values() for c in group.values() if c["state"] != "closed"),
+            flags_on=lambda: sum(map(len, (flags.cached.disabled_providers, flags.cached.disabled_models)))
+            + int(flags.cached.canary_off) + int(flags.cached.control_plane_paused),
+            span_exporter=span_exporter, metric_reader=metric_reader,
+        )
+        app.state.rt.telemetry = telemetry
         probe_task = asyncio.create_task(run_probes(deps)) if settings.health_probes != "off" else None
         usage_task = asyncio.create_task(run_refresh(deps, sink_))
+        lag_task = (asyncio.create_task(watch_control_plane(app.state.rt.control_plane, telemetry))
+                    if telemetry is not None and app.state.rt.control_plane is not None else None)
         yield
-        for t in (probe_task, usage_task):
+        for t in (probe_task, usage_task, lag_task):
             if t is not None:
                 t.cancel()
-        await asyncio.gather(*(t for t in (probe_task, usage_task) if t is not None), return_exceptions=True)
+        await asyncio.gather(*(t for t in (probe_task, usage_task, lag_task) if t is not None), return_exceptions=True)
+        if telemetry is not None:
+            telemetry.shutdown()
         await client.aclose()
         await sink_.close()
 
