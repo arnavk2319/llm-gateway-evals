@@ -271,6 +271,20 @@ class ControlPlaneStore:
             (since, days, limit),
         )
 
+    async def shadow_candidates(self, *, days: int, limit: int) -> list[dict[str, Any]]:
+        """Captured requests (opted-in users, not expired) with the scores their replies got, for shadow calls."""
+        return await self._all(
+            """SELECT s.span_id, s.profile, s.task_type, s.model, c.messages, c.reply,
+                      (SELECT jsonb_object_agg(e.evaluator, e.score) FROM eval_scores e
+                        WHERE e.span_id = s.span_id AND e.score IS NOT NULL
+                          AND (e.evaluator = 'validator' OR e.evaluator LIKE 'judge:%%')) AS scores
+               FROM spans s JOIN span_content c ON c.span_id = s.span_id
+               WHERE s.origin = 'external' AND s.status = 'ok' AND s.profile IS NOT NULL AND s.model IS NOT NULL
+                 AND c.expires_at > now() AND s.created_at > now() - make_interval(days => %s)
+               ORDER BY s.created_at DESC LIMIT %s""",
+            (days, limit),
+        )
+
     async def served_stats(self, canary_version: int, since: Any) -> list[dict[str, Any]]:
         """Per policy status served ('active' or 'canary'): requests, errors, fallbacks, p95 latency, validator quality."""
         return await self._all(

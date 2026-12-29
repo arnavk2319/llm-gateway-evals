@@ -9,6 +9,7 @@ from typing import Any
 from ..policy import RolloutConfig
 from .optimizer import Proposal
 from .replay import ReplayResult
+from .shadowcalls import ShadowCallReport
 
 
 @dataclass
@@ -21,7 +22,7 @@ class Gate:
         return {"name": self.name, "passed": self.passed, "detail": self.detail}
 
 
-def evaluate(proposal: Proposal, r: ReplayResult, cfg: RolloutConfig) -> tuple[str, list[Gate]]:
+def evaluate(proposal: Proposal, r: ReplayResult, cfg: RolloutConfig, shadow: ShadowCallReport | None = None) -> tuple[str, list[Gate]]:
     """('ready' | 'rejected' | 'needs_data', gates). Anything undecidable is needs_data, never an implicit pass."""
     gates: list[Gate] = []
 
@@ -41,6 +42,10 @@ def evaluate(proposal: Proposal, r: ReplayResult, cfg: RolloutConfig) -> tuple[s
         if worst is not None:
             add("no_task_regression", worst[1] <= cfg.max_task_regression,
                 f"largest per-task loss {worst[1]:.3f} on {worst[0]}, limit {cfg.max_task_regression:.3f}")
+    if shadow is not None and shadow.delta_ci is not None and shadow.scored >= cfg.shadow_calls_min:
+        add("shadow_calls_ok", shadow.delta_ci[0] >= -cfg.max_task_regression,
+            f"{shadow.scored} real calls: quality change {shadow.delta:+.3f} (95% {shadow.delta_ci[0]:+.3f} to {shadow.delta_ci[1]:+.3f}), "
+            f"lower bound must stay above -{cfg.max_task_regression:.3f}")
     add("bounded_change", r.changed_share <= cfg.max_changed_share,
         f"{r.changed_share:.0%} of requests routed differently, limit {cfg.max_changed_share:.0%}")
     add("small_steps", all(c.kind != "quality" or abs(c.new - (c.old or 0)) <= cfg.max_quality_step + 1e-9 for c in proposal.changes),

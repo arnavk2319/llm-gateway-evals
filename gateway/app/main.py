@@ -217,7 +217,7 @@ def create_app(
                 extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
                         "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
             )
-            ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store)
+            ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
         yield
         await client.aclose()
