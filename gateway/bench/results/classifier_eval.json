@@ -102,7 +102,7 @@
           "confusions": {}
         },
         "chat": {
-          "n": 8,
+          "n": 24,
           "rules_accuracy": 1.0,
           "below_threshold": 1.0,
           "accuracy_when_sure": null,
@@ -122,22 +122,19 @@
           "classifier_calls": 0,
           "classifier_failed": 0,
           "confusions": {
-            "classification->chat": 7,
-            "classification->code": 1
+            "classification->chat": 8
           }
         },
         "code": {
-          "n": 8,
-          "rules_accuracy": 0.125,
+          "n": 20,
+          "rules_accuracy": 1.0,
           "below_threshold": 1.0,
           "accuracy_when_sure": null,
-          "accuracy_when_unsure": 0.125,
+          "accuracy_when_unsure": 1.0,
           "classifier_accuracy": null,
           "classifier_calls": 0,
           "classifier_failed": 0,
-          "confusions": {
-            "code->chat": 7
-          }
+          "confusions": {}
         },
         "extraction": {
           "n": 8,
@@ -166,9 +163,9 @@
           }
         },
         "ALL": {
-          "n": 48,
-          "rules_accuracy": 0.3541666666666667,
-          "below_threshold": 0.8333333333333334,
+          "n": 76,
+          "rules_accuracy": 0.6842105263157895,
+          "below_threshold": 0.8947368421052632,
           "classifier_accuracy": null,
           "classifier_calls": 0
         }
@@ -177,7 +174,7 @@
         "agent_tool": "off",
         "chat": "off",
         "classification": "needs a live run",
-        "code": "needs a live run",
+        "code": "off",
         "extraction": "needs a live run",
         "summarization": "needs a live run"
       }
