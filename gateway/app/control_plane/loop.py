@@ -157,6 +157,7 @@ class PolicyLoop:
         if out != "ok":
             return "could not promote"
         await self.store.delete_state("rollout")
+        await self._close_proposal(version, "promoted")
         await self.event(version, "promoted", "now the active policy", who)
         await self._alert("info", f"policy version {version} was promoted", version)
         await self.policy_store.get(force=True)
@@ -168,6 +169,7 @@ class PolicyLoop:
         if out != "ok":
             return "this version is not being staged"
         await self.store.delete_state("rollout")
+        await self._close_proposal(version, "rolled_back")
         await self.event(version, "rolled_back", reason, who)
         await self._alert("warn", f"policy version {version} was rolled back: {reason}", version)
         return "ok"
