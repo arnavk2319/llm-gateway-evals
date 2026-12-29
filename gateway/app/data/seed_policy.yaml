@@ -206,7 +206,7 @@ retry:
   per_attempt_timeout_s: 20
   first_token_timeout_s: 15
 
-# The safety gate: checked before a provider is called and again on the reply (replies are not checked when streamed).
+# The safety gate: checked before a provider is called and again on the reply (streamed replies get the reply checks only when output.stream is buffer).
 safety:
   enabled: true
   input:
@@ -218,6 +218,7 @@ safety:
     empty: fallback          # fallback | allow: a reply with no text and no tool call
     markup: defang           # defang | allow: script-like HTML, javascript: links and auto-fetching images are made inert (code blocks are left alone)
     tool_calls: declared_only  # declared_only | allow: a reply may only call tools the request declared
+    stream: off              # off | buffer: buffer holds streamed text to line and tag boundaries (about one line of latency) and applies the checks above; a stream cannot fall back, so secrets are redacted and an undeclared tool call ends the stream with an error
 
 llm_classify:
   enabled: false

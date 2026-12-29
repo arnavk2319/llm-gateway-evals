@@ -115,6 +115,10 @@ class OutputSafety(BaseModel):
     empty: Literal["fallback", "allow"] = "fallback"  # no text and no tool call
     markup: Literal["defang", "allow"] = "defang"  # script-like HTML, javascript: links, auto-fetching images
     tool_calls: Literal["declared_only", "allow"] = "declared_only"  # a reply may only call tools the request declared
+    # Streamed replies. buffer: hold text back to line and tag boundaries and apply the secret, markup and tool-call
+    # checks (adds latency of about one line); off: streamed replies get the input checks only. A stream cannot fall
+    # back to another model, so a leaked secret is redacted and an undeclared tool call ends the stream with an error.
+    stream: Literal["buffer", "off"] = "off"
 
 
 class Balance(BaseModel):
@@ -128,7 +132,8 @@ class Balance(BaseModel):
 
 
 class Safety(BaseModel):
-    """What the router checks before a call and on the reply. Not applied to streamed replies."""
+    """What the router checks before a call and on the reply. Streamed replies get the output checks only when
+    `output.stream` is `buffer`."""
 
     enabled: bool = True
     input: InputSafety = Field(default_factory=InputSafety)
