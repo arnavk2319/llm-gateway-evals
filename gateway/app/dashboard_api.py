@@ -21,7 +21,7 @@ from .config import Settings
 from .control_plane import reports
 from .dashboard_store import SEVERITIES, DashboardStore
 from .policy import Policy
-from .policy_registry import PolicyRegistry
+from .policy_registry import PolicyRegistry, diff_policies, fingerprint
 
 log = logging.getLogger("gateway.dashboard")
 
@@ -140,6 +140,10 @@ class LabelBody(_Body):
     rater: str = Field(min_length=1, max_length=60)
     score: int = Field(ge=1, le=5)
     note: str | None = Field(default=None, max_length=500)
+
+
+class Adopt(_Body):
+    by: str | None = Field(default=None, max_length=80)
 
 
 class Decision(_Body):
@@ -306,6 +310,39 @@ def build_router(settings: Settings) -> APIRouter:
         if found is None:
             raise _error(404, "no active policy")
         return ok(found)
+
+    @router.get("/policies/file")
+    async def policy_file_status(request: Request, reg: PolicyRegistry = Depends(registry)):
+        """Does the policy file shipped with this deploy differ from the active version?"""
+        ps = request.app.state.rt.policy_store
+        found = await reg.active()
+        if found is None:
+            return ok({"differs": False, "activeVersion": None, "canAdopt": False})
+        active = Policy.model_validate(found["body"])
+        same = fingerprint(active) == fingerprint(ps.file_policy)
+        return ok({"differs": not same, "activeVersion": found["version"], "activeSource": found.get("createdBy"),
+                   "canAdopt": not same, **diff_policies(active, ps.file_policy)})
+
+    @router.post("/policies/file/adopt")
+    async def adopt_policy_file(request: Request, body: Adopt | None = None, reg: PolicyRegistry = Depends(registry)):
+        """Publish the policy file as the new active version. Refused while a rollout is in progress."""
+        rt = request.app.state.rt
+        found = await reg.active()
+        if found is None:
+            raise _error(404, "no active policy")
+        if fingerprint(Policy.model_validate(found["body"])) == fingerprint(rt.policy_store.file_policy):
+            raise _error(409, "the policy file already matches the active version")
+        cp = rt.control_plane
+        if cp is not None and await cp.store.get_state("rollout"):
+            raise _error(409, "a rollout is in progress; finish or roll it back first")
+        who = (body.by if body and body.by else "admin")
+        try:
+            version = await rt.policy_store.adopt_file(found["version"], who)
+        except Exception:
+            raise _error(409, "the active policy changed meanwhile; reload and try again") from None
+        if cp is not None:
+            await cp.ctx.extras["loop"].event(version, "file_adopted", f"policy file adopted over version {found['version']}", who)
+        return ok(await reg.get(version, False), 201)
 
     @router.get("/policies/{version}")
     async def get_policy(version: Version, reg: PolicyRegistry = Depends(registry), body: bool = True):

@@ -207,3 +207,31 @@ async def test_the_registry_api_refuses_malformed_input(api, seed_policy_dict):
     assert (await post("/dashboard/v1/policies", headers=AUTH, json=too_many)).status_code == 422
     assert (await post("/dashboard/v1/policies", headers=AUTH, json={"policy": seed_policy_dict, "x": 1})).status_code == 422
     assert (await api.get("/dashboard/v1/policies/0", headers=AUTH)).status_code == 422
+
+
+@PG
+async def test_an_admin_can_see_when_the_file_differs_and_adopt_it(api, seed_policy_dict):
+    status = (await api.get("/dashboard/v1/policies/file", headers=AUTH)).json()
+    assert status["differs"] is False and status["canAdopt"] is False
+    assert (await api.post("/dashboard/v1/policies/file/adopt", headers=AUTH)).status_code == 409  # nothing to adopt
+
+    edited = copy.deepcopy(seed_policy_dict)
+    dropped = edited["models"].pop()["id"]
+    made = await api.post("/dashboard/v1/policies", headers=AUTH, json={"policy": edited, "activate": True})
+    assert made.status_code == 201
+    status = (await api.get("/dashboard/v1/policies/file", headers=AUTH)).json()
+    assert status["differs"] is True and status["modelsAdded"] == [dropped] and status["activeVersion"] == 2
+
+    adopted = await api.post("/dashboard/v1/policies/file/adopt", headers=AUTH, json={"by": "someone@example.test"})
+    assert adopted.status_code == 201
+    body = adopted.json()
+    assert body["status"] == "active" and body["source"] == "file_adopt" and body["parentVersion"] == 2
+    assert "someone@example.test" in (body.get("notes") or "") or body["createdBy"] == "file_adopt"
+    assert (await api.get("/dashboard/v1/policies/file", headers=AUTH)).json()["differs"] is False
+    assert (await api.get("/dashboard/v1/policies/active", headers=AUTH)).json()["version"] == 3
+    assert (await api.post("/dashboard/v1/policies/file/adopt", headers=AUTH)).status_code == 409
+
+
+async def test_the_file_status_needs_the_token():
+    async with make_gateway(dashboard_token=TOKEN) as (c, _):
+        assert (await c.get("/dashboard/v1/policies/file")).status_code == 401

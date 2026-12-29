@@ -40,6 +40,18 @@ def fingerprint(policy: Policy) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def diff_policies(active: Policy, file: Policy) -> dict[str, Any]:
+    """What differs between the active policy and the file shipped with this deploy, in routing terms."""
+    a = {m.id: m.model_dump(mode="json") for m in active.models}
+    f = {m.id: m.model_dump(mode="json") for m in file.models}
+    changed = sorted(i for i in a.keys() & f.keys() if a[i] != f[i])
+    other = [k for k in sorted(set(active.model_dump(mode="json")) | set(file.model_dump(mode="json")))
+             if k not in ("models", "version", "status")
+             and active.model_dump(mode="json").get(k) != file.model_dump(mode="json").get(k)]
+    return {"modelsAdded": sorted(f.keys() - a.keys()), "modelsRemoved": sorted(a.keys() - f.keys()),
+            "modelsChanged": changed, "otherSections": other}
+
+
 def app_version() -> str:
     root = Path(__file__).resolve().parents[1] / "pyproject.toml"
     try:
