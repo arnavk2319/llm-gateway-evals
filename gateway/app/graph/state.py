@@ -14,6 +14,7 @@ class GatewayState(TypedDict, total=False):
     # inputs
     request: ChatRequest
     headers: dict[str, str]
+    principal: Any  # set only by the job worker, which authenticated the caller at submit; never built from a request
 
     # identity
     span_id: str

@@ -119,13 +119,13 @@ Model ids and prices are defined in `gateway/app/data/seed_policy.yaml`; verify 
 
 ### Error reporting
 
-Set `SENTRY_DSN` (Sentry, or a Sentry-compatible server such as GlitchTip) to report failures. Nothing is sent without it, and prompts and credentials are never included.
+Set `GATEWAY_OTEL_ENDPOINT` to export OpenTelemetry traces and metrics (`docs/observability.md`). Set `SENTRY_DSN` (Sentry, or a Sentry-compatible server such as GlitchTip) to report failures. Nothing is sent without it, and prompts and credentials are never included.
 
 ### Deploy: gateway on Render, dashboard on Vercel, Neon, Sentry, Resend
 
 Run the same setup per environment (production from `main`, another from `dev`), each with its own Neon branch, Sentry project and secrets.
 
-- **Gateway** (Render web service, root directory `gateway`): build `pip install uv && uv sync --frozen --no-dev`, start `uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/healthz`.
+- **Gateway** (Render web service, root directory `gateway`): build `pip install uv && uv sync --frozen --no-dev` (add `--extra otel` to export OpenTelemetry), start `uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/healthz`.
 - **Dashboard** (Vercel project, root directory `dashboard`).
 - **Database**: create the schema on each Neon branch. Only the gateway connects to it; the dashboard reads and writes through the gateway's `/dashboard/v1` API.
 
@@ -150,6 +150,9 @@ DATABASE_URL='<neon owner connection string>' uv run python scripts/migrate.py
 | gateway | `GATEWAY_DOCS_ENABLED` | serve `/docs` and `/openapi.json` (default: only when authentication is off) |
 | gateway | `GATEWAY_ENVIRONMENT` | `production`, `dev`, ... (shown in Sentry) |
 | gateway | `SENTRY_DSN` | DSN of a Sentry project (optional) |
+| gateway | `GATEWAY_OTEL_ENDPOINT` | OTLP/HTTP collector URL; traces and metrics are exported only when set (needs `uv sync --extra otel`; see `docs/observability.md`) |
+| gateway | `GATEWAY_JOBS_ENABLED` | `1` turns on async jobs (`POST /v1/jobs`); needs Postgres and a long-running instance. Tuning: `GATEWAY_JOBS_WORKERS` (2), `_JOBS_MAX_ACTIVE_PER_USER` (5), `_JOBS_MAX_QUEUED` (500), `_JOBS_TTL_H` (24), `_JOBS_DEADLINE_S` (300), `_JOBS_MAX_ATTEMPTS` (3) |
+| gateway | `GATEWAY_FLAGS_TTL_S` | seconds an instance trusts the kill-switch flags (default 5) |
 | gateway | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | provider keys (optional; the mock provider works without them) |
 | gateway | `GATEWAY_DISABLE_MOCK` | `1` once real providers are configured |
 | dashboard | `GATEWAY_URL` | the gateway's public address, e.g. `https://llm-gateway.onrender.com` |
@@ -179,6 +182,6 @@ The control plane is dormant until a scheduler calls it. It runs inside the gate
    `tick` starts a run (about a minute per run on free tiers; it stops itself at `GATEWAY_CP_TICK_BUDGET_S`, default 240 s, and resumes next time). `check` fails when no run has completed for `GATEWAY_CP_STALE_AFTER_H` hours (default 2) or the newest run failed, so a stalled loop becomes a failed job and a notification. The dashboard's Quality page shows "stale" in the same case.
 3. Content capture (needed for judge scores on real traffic) is off until `GATEWAY_CAPTURE_CONTENT_RATE` is above 0 (try `0.05`). It stores a redacted sample only for requests made with an API key whose owner ticked "Help evaluate model quality" on the Account page, so it needs `GATEWAY_AUTH=required` (requests with no user are never captured). Stored text is deleted after `GATEWAY_CAPTURE_TTL_DAYS` (30) or when the user opts out.
 4. Golden-set runs spend provider quota (about `GATEWAY_CP_GOLDEN_CALLS_PER_TICK` = 150 calls per tick, throttled to half of each provider's `rpm_limit`). On free tiers lower that number or the schedule first. Golden items that run model-written code stay off unless `GATEWAY_GOLDEN_EXEC_CODE=1`.
-5. A person approves every policy proposal on **Admin > Policy proposals**; `GATEWAY_DISABLE_CANARY=1` is the kill switch that serves everyone the active policy.
+5. A person approves every policy proposal on **Admin > Policy proposals**; `GATEWAY_DISABLE_CANARY=1`, or the canary switch on **Admin > Kill switches**, serves everyone the active policy. The same page turns a provider or model off and pauses the control plane, with no deploy.
 6. A version published through the API, the control plane (a promoted proposal) or **Adopt the file** is a deliberate choice, so a deploy never replaces it. When the policy file that shipped with a deploy differs from the active version (for example you added a model), **Routing > Policy versions** shows a "File differs" notice listing what changed, and an admin can adopt the file as a new version in one click (recorded as source `file_adopt` and in the policy audit trail). Adoption is refused while a rollout is in progress.
 7. Besides replaying traffic with golden-set quality, each proposal runs a small number of **real shadow calls** (`rollout.shadow_calls_per_proposal`, default 12, 0 turns it off): captured requests from opted-in users where the candidate would pick a different model are re-run on that model and scored like the original. The result is shown next to the golden-set estimate, and with at least `shadow_calls_min` (8) scored calls its lower bound must stay above `-max_task_regression` or the proposal is rejected. It costs provider quota and needs content capture.

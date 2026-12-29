@@ -113,15 +113,31 @@ class Settings(BaseSettings):
     cp_settle_s: float = 5.0  # newest seconds left alone so in-flight event writes are not skipped
     # Kill switch: ignore any canary policy and serve everyone the active one (GATEWAY_DISABLE_CANARY=1).
     disable_canary: bool = False
+    flags_ttl_s: float = Field(default=5.0, ge=0.0)  # how long an instance trusts the runtime kill-switch flags (ticket #78)
     cp_golden_calls_per_tick: int = 150  # model calls the golden runner may make in one tick
     # Golden "python" items execute model-written code (sandboxed, see control_plane/golden.py). Off unless you opt in.
     golden_exec_code: bool = False
+
+    # --- async jobs (ticket #80). Off unless enabled; needs Postgres and a long-running instance (a worker loop).
+    jobs_enabled: bool = False
+    jobs_workers: int = Field(default=2, ge=1, le=32)  # jobs one instance runs at once
+    jobs_max_active_per_user: int = Field(default=5, ge=1)  # queued + running per owner; more is refused with 429
+    jobs_max_queued: int = Field(default=500, ge=1)  # whole queue; more is refused with 503
+    jobs_ttl_h: float = Field(default=24.0, gt=0)  # a job and its result are deleted this long after creation
+    jobs_deadline_s: float = Field(default=300.0, gt=0)  # one attempt's wall-clock limit
+    jobs_max_attempts: int = Field(default=3, ge=1)  # a job whose worker died is retried this many times in all
+    jobs_poll_s: float = Field(default=2.0, gt=0)
 
     # --- observability
     sentry_dsn: str | None = Field(
         default=None, validation_alias=AliasChoices("SENTRY_DSN", "GATEWAY_SENTRY_DSN")
     )
     sentry_traces_sample_rate: float = 0.0
+    # OpenTelemetry over OTLP/HTTP (ticket #79). Off unless an endpoint is set, e.g. https://otlp.example.com (the
+    # gateway appends /v1/traces and /v1/metrics). Credentials go in the standard OTEL_EXPORTER_OTLP_HEADERS variable.
+    otel_endpoint: str | None = Field(default=None, validation_alias=AliasChoices("GATEWAY_OTEL_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"))
+    otel_traces_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    otel_metrics_interval_s: float = Field(default=30.0, ge=1.0)
     environment: str = Field(
         default="local", validation_alias=AliasChoices("VERCEL_ENV", "GATEWAY_ENVIRONMENT")
     )

@@ -21,7 +21,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from . import capture, observability
 from .audit import AuditMiddleware
-from .auth import Authenticator, AuthError
+from .auth import KEY_PREFIX, Authenticator, AuthError, Principal, hash_key
 from .config import ENV_FILES, Settings
 from .control_plane.api import build_router as build_control_plane_router
 from .control_plane.evaluation import make_eval_nodes
@@ -32,9 +32,12 @@ from .control_plane.runtime import ControlPlane
 from .control_plane.store import ControlPlaneStore
 from .dashboard_api import build_router as build_dashboard_router
 from .events import build_log_events, build_span_event
+from .flags import FlagStore
 from .graph.build import build_graph
 from .graph.nodes import Deps
 from .idempotency import IdempotencyCache, namespace
+from .jobs import JobStore, JobWorker
+from .jobs import build_router as build_jobs_router
 from .lineage import Lineage
 from .load import LoadTracker, RetryBudget
 from .policy import PolicyStore
@@ -45,6 +48,7 @@ from .providers.registry import ProviderRegistry
 from .schemas import ChatRequest
 from .sinks import EventSink, MemorySink, make_sink
 from .stream_guard import guard_for
+from .telemetry import Telemetry, init_telemetry, watch_control_plane
 
 log = logging.getLogger("gateway")
 
@@ -62,6 +66,8 @@ class Runtime:
     idem: IdempotencyCache = field(default_factory=lambda: IdempotencyCache(300.0, 1000))
     tasks: set[asyncio.Task] = field(default_factory=set)
     control_plane: ControlPlane | None = None
+    telemetry: Telemetry | None = None
+    jobs: JobWorker | None = None
 
 
 def _usage_from_body(body: dict[str, Any] | None) -> tuple[dict[str, int], int]:
@@ -139,6 +145,8 @@ async def _emit(
                 state, latency_ms=latency_ms, graph_ms=graph_ms, usage=usage,
                 completion_chars=completion_chars, status=status, error_class=error_class,
             )
+            if rt.telemetry is not None:
+                rt.telemetry.record(span)
             if span.status == "ok" and capture.eligible(rt.settings, state):
                 span.content = capture.build_content(rt.settings, state)
             events = [span, *state.get("internal_spans", [])]
@@ -213,9 +221,43 @@ def create_app(
     settings: Settings | None = None,
     sink: EventSink | None = None,
     sentry_overrides: dict[str, Any] | None = None,
+    span_exporter: Any = None,  # tests inject an in-memory exporter; production uses GATEWAY_OTEL_ENDPOINT
+    metric_reader: Any = None,
 ) -> FastAPI:
     settings = settings or Settings()
     observability.init_sentry(settings, **(sentry_overrides or {}))
+
+    async def run_job(job: dict[str, Any]) -> tuple[str, Any]:
+        """Run one async job through the same graph as a request, as the identity that submitted it (ticket #80)."""
+        rt: Runtime = app.state.rt
+        p = job["principal"]
+        if p.get("key_hash") and not await rt.deps.auth.key_still_valid(p["key_hash"]):
+            return "error", {"status": 401, "body": {"error": {
+                "message": "the credential that submitted this job is no longer valid", "type": "invalid_request_error", "code": "credential_revoked"}}}
+        principal = Principal(
+            name=p["name"], key_id=p["key_id"], auth_method=p["auth_method"], allowed_models=p["allowed_models"],
+            rate_limit_per_min=p["rate_limit_per_min"], user_id=p["user_id"], eval_sampling=p["eval_sampling"])
+        headers = {"x-run-id": job["id"], **job["headers"], "x-gateway-client-ip": ""}
+        state: dict[str, Any] = {"request": ChatRequest.model_validate(job["request"]), "headers": headers, "origin": "external",
+                                 "timings": {}, "principal": principal}
+        if not rt.deps.load.enter():
+            return "busy", None
+        t0 = time.perf_counter()
+        try:
+            final_state = await rt.graph.ainvoke(state, config={"recursion_limit": 60})
+        finally:
+            rt.deps.load.leave()
+        graph_ms = (time.perf_counter() - t0) * 1000
+        final = final_state["final"]
+        if final["kind"] == "json":
+            usage, chars = _usage_from_body(final["body"])
+            await _emit(rt, final_state, graph_ms=graph_ms, usage=usage, completion_chars=chars)
+            return "ok", final["body"]
+        if final["kind"] == "error":
+            await _emit(rt, final_state, graph_ms=graph_ms)
+            return "error", {"status": final["status"], "body": final["body"]}
+        await final["handle"].aclose()  # a stream cannot be a job (submit refuses it); never leave one open
+        return "error", {"status": 500, "body": {"error": {"message": "a job produced a stream", "type": "server_error", "code": "internal_error"}}}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -223,6 +265,9 @@ def create_app(
         sink_ = sink or await make_sink(settings)
         policy_store = PolicyStore(settings.policy_path, settings.policy_ttl_s, sink_)
         await policy_store.startup()
+        pool = getattr(sink_, "pool", None)
+        cp_store = ControlPlaneStore(pool) if pool is not None else None
+        flags = FlagStore(cp_store, settings.flags_ttl_s)  # kill switches live next to the control plane's state
         deps = Deps(
             settings=settings,
             policy_store=policy_store,
@@ -233,28 +278,47 @@ def create_app(
             load=LoadTracker(settings.max_inflight),
             retry_budget=RetryBudget(),
             rng=random.Random(settings.balance_seed) if settings.balance_seed is not None else None,  # noqa: S311
+            flags=flags,
         )
         app.state.rt = Runtime(
             settings=settings, sink=sink_, policy_store=policy_store, graph=build_graph(deps), deps=deps,
             idem=IdempotencyCache(settings.idempotency_ttl_s, settings.idempotency_max_entries),
         )
-        pool = getattr(sink_, "pool", None)
-        if settings.control_plane_enabled and pool is not None:
+        if settings.control_plane_enabled and cp_store is not None:
             ctx = CPContext(
-                store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
+                store=cp_store, max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
                 budget_s=settings.cp_tick_budget_s, stale_after_h=settings.cp_stale_after_h, retention_days=settings.retention_days,
                 extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
-                        "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
+                        "golden_calls_per_tick": settings.cp_golden_calls_per_tick, "flags": flags},
             )
             ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
+        jobs_task = None
+        if settings.jobs_enabled and pool is not None:
+            app.state.rt.jobs = JobWorker(JobStore(pool), run_job, settings)
+            jobs_task = asyncio.create_task(app.state.rt.jobs.run_forever())
+        telemetry = init_telemetry(
+            settings, inflight=lambda: int(deps.load.snapshot()["global_inflight"]),
+            open_circuits=lambda: sum(1 for group in deps.health.snapshot().values() for c in group.values() if c["state"] != "closed"),
+            flags_on=lambda: sum(map(len, (flags.cached.disabled_providers, flags.cached.disabled_models)))
+            + int(flags.cached.canary_off) + int(flags.cached.control_plane_paused),
+            jobs_queued=lambda: app.state.rt.jobs.queued if app.state.rt.jobs is not None else 0,
+            span_exporter=span_exporter, metric_reader=metric_reader,
+        )
+        app.state.rt.telemetry = telemetry
         probe_task = asyncio.create_task(run_probes(deps)) if settings.health_probes != "off" else None
         usage_task = asyncio.create_task(run_refresh(deps, sink_))
+        lag_task = (asyncio.create_task(watch_control_plane(app.state.rt.control_plane, telemetry))
+                    if telemetry is not None and app.state.rt.control_plane is not None else None)
         yield
-        for t in (probe_task, usage_task):
+        if app.state.rt.jobs is not None:
+            await app.state.rt.jobs.stop()  # running jobs go back in the queue
+        for t in (probe_task, usage_task, lag_task, jobs_task):
             if t is not None:
                 t.cancel()
-        await asyncio.gather(*(t for t in (probe_task, usage_task) if t is not None), return_exceptions=True)
+        await asyncio.gather(*(t for t in (probe_task, usage_task, lag_task, jobs_task) if t is not None), return_exceptions=True)
+        if telemetry is not None:
+            telemetry.shutdown()
         await client.aclose()
         await sink_.close()
 
@@ -275,6 +339,17 @@ def create_app(
 
     if settings.control_plane_enabled:  # off unless a 32+ character token is configured (ADR 0002)
         app.include_router(build_control_plane_router(settings))
+
+    if settings.jobs_enabled:  # optional async jobs (ticket #80); they also need Postgres at run time
+        async def authenticate_request(request: Request) -> Principal:
+            rt: Runtime = request.app.state.rt
+            return await rt.deps.auth.authenticate(request.headers.get("authorization"), client_ip(request, settings.trusted_proxy_hops))
+
+        def key_hash_of(request: Request) -> str | None:
+            token = (request.headers.get("authorization") or "")[7:].strip()
+            return hash_key(token) if token.startswith(KEY_PREFIX) else None
+
+        app.include_router(build_jobs_router(settings, authenticate_request, key_hash_of))
 
     @app.get("/healthz")
     async def healthz(request: Request):

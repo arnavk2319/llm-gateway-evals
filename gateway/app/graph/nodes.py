@@ -17,6 +17,7 @@ from ..auth import Authenticator, AuthError
 from ..checks import failed_enforced, reply_text, requested_schema, run_checks
 from ..config import Settings
 from ..events import LogEvent, SpanEvent
+from ..flags import FlagStore
 from ..lineage import Lineage
 from ..load import LoadTracker, RetryBudget
 from ..policy import PolicyStore
@@ -61,6 +62,7 @@ class Deps:
     load: LoadTracker = field(default_factory=LoadTracker)
     retry_budget: RetryBudget = field(default_factory=RetryBudget)
     rng: random.Random | None = None
+    flags: FlagStore = field(default_factory=FlagStore)  # runtime kill switches (ticket #78)
 
 
 def _err(status: int, type_: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -232,7 +234,8 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
     async def intake(state: GatewayState) -> dict[str, Any]:
         req, h = state["request"], state["headers"]
         now = time.monotonic()
-        policy = await deps.policy_store.get()
+        flags = await deps.flags.current()
+        policy = deps.flags.overlay(await deps.policy_store.get(), flags)
         model = (req.model or "auto").strip()
         update: dict[str, Any] = {
             "span_id": "call_" + uuid.uuid4().hex[:20],
@@ -268,14 +271,14 @@ def make_nodes(deps: Deps) -> dict[str, Node]:
         }
         # Canary (ADR 0006): a fixed share of runs, chosen by a hash of the run id so a run always sees one policy.
         # Pinned requests and the gateway's own calls never take part, and the kill switch turns it all off.
-        if update["origin"] == "external" and update["pinned"] is None and not deps.settings.disable_canary:
+        if update["origin"] == "external" and update["pinned"] is None and not (deps.settings.disable_canary or flags.canary_off):
             canary = await deps.policy_store.canary()
             if canary is not None and canary_bucket(update["run_id"]) < canary[1]:
-                policy = canary[0]
+                policy = deps.flags.overlay(canary[0], flags)
                 update.update(policy=policy, policy_version=policy.version, policy_status_served="canary",
                               deadline=now + policy.retry.deadline_s, retry_budget=policy.retry.max_attempts)
         try:
-            principal = await deps.auth.authenticate(h.get("authorization"), h.get("x-gateway-client-ip") or None)
+            principal = state.get("principal") or await deps.auth.authenticate(h.get("authorization"), h.get("x-gateway-client-ip") or None)
         except AuthError as e:
             update["error"] = _err(e.status, e.error, e.description, error_class=e.error_class,
                                    headers=e.headers)

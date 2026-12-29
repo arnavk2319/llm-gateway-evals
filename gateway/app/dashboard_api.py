@@ -11,15 +11,18 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
+from .audit import clean_actor
 from .config import Settings
 from .control_plane import reports
 from .dashboard_store import SEVERITIES, DashboardStore
+from .events import LogEvent
 from .policy import Policy
 from .policy_registry import PolicyRegistry, diff_policies, fingerprint
 from .ratelimit import SlidingWindow
@@ -42,6 +45,16 @@ def _error(status: int, message: str) -> HTTPException:
 
 class _Body(BaseModel):
     model_config = {"extra": "forbid"}
+
+
+class FlagPatch(_Body):
+    """Only the keys sent change. Names are checked against the active policy so a typo cannot silently do nothing."""
+
+    disabledProviders: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:/-]{1,100}$")]] | None = Field(default=None, max_length=50)
+    disabledModels: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:/-]{1,100}$")]] | None = Field(default=None, max_length=100)
+    canaryOff: bool | None = None
+    controlPlanePaused: bool | None = None
+    note: str | None = Field(default=None, max_length=200)
 
 
 class Lookup(_Body):
@@ -462,10 +475,49 @@ def build_router(settings: Settings) -> APIRouter:
         cp = _cp(request)
         return ok({**await cp.status(), "selfMonitor": await cp.store.get_state("self_monitor")})
 
+    @router.get("/flags")
+    async def get_flags(request: Request):
+        """The runtime kill switches and the names they can be pointed at. Needs the token, not the database."""
+        _check_token(request)
+        rt = request.app.state.rt
+        policy = await rt.policy_store.get()
+        flags = await rt.deps.flags.current(force=True)
+        return ok({**flags.to_json(), "providers": sorted(policy.providers), "models": [{"id": m.id, "provider": m.provider} for m in policy.models],
+                   "shared": getattr(rt.sink, "pool", None) is not None})
+
+    @router.put("/flags")
+    async def put_flags(request: Request, body: FlagPatch):
+        _check_token(request)
+        rt = request.app.state.rt
+        policy = await rt.policy_store.get()
+        if body.disabledProviders is not None and (bad := sorted(set(body.disabledProviders) - set(policy.providers))):
+            raise _error(422, f"unknown provider: {', '.join(bad)}")
+        if body.disabledModels is not None and (bad := sorted(set(body.disabledModels) - {m.id for m in policy.models})):
+            raise _error(422, f"unknown model: {', '.join(bad)}")
+        actor = clean_actor((request.headers.get("x-dashboard-actor") or "").encode())
+        patch: dict[str, Any] = {}
+        for src, dst in (("disabledProviders", "disabled_providers"), ("disabledModels", "disabled_models"),
+                         ("canaryOff", "canary_off"), ("controlPlanePaused", "control_plane_paused"), ("note", "note")):
+            if (val := getattr(body, src)) is not None:
+                patch[dst] = val
+        if not patch:
+            raise _error(422, "nothing to change")
+        before = await rt.deps.flags.current(force=True)
+        flags = await rt.deps.flags.update(patch, actor, datetime.now(UTC).isoformat())
+        try:  # the audit row says who and when; this one says what the switches were before and after
+            await rt.sink.write_logs([LogEvent(
+                source="dashboard", kind="flags_changed", severity="warn", message=f"{actor} changed the runtime flags",
+                tags={"actor": actor}, payload={"before": before.to_json(), "after": flags.to_json()})])
+        except Exception:
+            log.exception("could not record the flag change")
+        return ok(flags.to_json())
+
     @router.post("/evaluation/run")
     async def evaluation_run(request: Request, _: DashboardStore = Depends(authorize)):
         """Run one control-plane tick now. Returns at once; poll /evaluation/status."""
         cp = _cp(request)
+        if await cp.paused():
+            raise _error(409, "the control plane is paused (see the runtime flags)")
         if await cp.store.lease_holder() is not None:
             raise _error(409, "a run is already in progress")
         rt = request.app.state.rt
