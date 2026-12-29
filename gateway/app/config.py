@@ -56,6 +56,14 @@ class Settings(BaseSettings):
     idempotency_max_entries: int = 1000  # recent responses kept for Idempotency-Key replays
     # Requests one user (or one key, when it has no owner) may make per UTC day, counted in this process. 0 means no
     # limit. A stopgap against one user using up a shared free-tier allowance; it resets when the instance restarts.
+    # Credential guessing: failed authentications per client address in a window, then 429 until it passes. The address
+    # is the Nth from the right of X-Forwarded-For (`trusted_proxy_hops` proxies in front of the gateway; Render adds one),
+    # never the leftmost, which a caller can set. 0 hops: ignore the header and use the socket address.
+    bad_key_limit: int = 30
+    bad_key_window_s: float = 300.0
+    trusted_proxy_hops: int = 1
+    # Browser origins allowed to call the gateway directly (comma-separated). Empty means none: server-to-server only.
+    cors_origins: str = ""
     user_daily_requests: int = 0
     docs_enabled: bool | None = None  # the interactive API docs; unset means on only when authentication is off
 
@@ -119,6 +127,10 @@ class Settings(BaseSettings):
     def docs_on(self) -> bool:
         """/docs, /redoc and /openapi.json describe every route, so a public gateway does not serve them."""
         return self.docs_enabled if self.docs_enabled is not None else not self.auth_required
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def debug_enabled(self) -> bool:

@@ -152,6 +152,7 @@ class Authenticator:
         self._env_keys = {hash_key(k): name for k, name in settings.api_key_map.items()}
         self._cache: dict[str, tuple[float, dict[str, Any] | None, float]] = {}
         self._buckets: dict[str, tuple[float, float]] = {}
+        self._bad: dict[str, list[float]] = {}  # failed authentications by client address
         self._quota: dict[str, int] = {}
         self._quota_day = ""
         self._touched: dict[str, float] = {}
@@ -161,9 +162,43 @@ class Authenticator:
     def required(self) -> bool:
         return self._s.auth_required
 
-    async def authenticate(self, authorization: str | None) -> Principal:
+    def _guess_limited(self, ip: str | None) -> int | None:
+        """Seconds until `ip` may try again, when it has failed too often lately."""
+        limit = self._s.bad_key_limit
+        if not ip or limit <= 0:
+            return None
+        now = time.monotonic()
+        fails = [t for t in self._bad.get(ip, []) if now - t < self._s.bad_key_window_s]
+        if fails:
+            self._bad[ip] = fails
+        else:
+            self._bad.pop(ip, None)
+        if len(fails) < limit:
+            return None
+        return max(1, math.ceil(self._s.bad_key_window_s - (now - fails[0])))
+
+    def _note_bad(self, ip: str | None) -> None:
+        if not ip or self._s.bad_key_limit <= 0:
+            return
+        if len(self._bad) > 10_000:  # bounded: forget everything rather than grow without limit
+            self._bad.clear()
+        self._bad.setdefault(ip, []).append(time.monotonic())
+
+    async def authenticate(self, authorization: str | None, client_ip: str | None = None) -> Principal:
         if not self.required:
             return Principal("anonymous", None, "none")
+        wait = self._guess_limited(client_ip)
+        if wait is not None:
+            raise AuthError(429, "too_many_failed_attempts", "Too many failed authentication attempts from this address. Try again later.",
+                            headers={"Retry-After": str(wait)}, error_class="auth_rate_limited")
+        try:
+            return await self._authenticate(authorization)
+        except AuthError as e:
+            if e.status == 401:  # a bad or missing credential; not a store outage or a quota
+                self._note_bad(client_ip)
+            raise
+
+    async def _authenticate(self, authorization: str | None) -> Principal:
 
         token = ""
         if authorization and authorization.lower().startswith("bearer "):
