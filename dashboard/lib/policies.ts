@@ -54,6 +54,23 @@ export const updatePolicyMeta = (version: number, patch: { notes?: string | null
 
 export const activatePolicy = (version: number) => gwOrStatus<PolicyMeta>(`/policies/${version}/activate`, { method: "POST" }, [404]);
 
+export type PolicyFileStatus = {
+  differs: boolean;
+  canAdopt: boolean;
+  activeVersion: number | null;
+  activeSource?: string | null;
+  modelsAdded?: string[];
+  modelsRemoved?: string[];
+  modelsChanged?: string[];
+  otherSections?: string[];
+};
+
+/** Does the policy file that shipped with this deploy differ from the active version? */
+export const getPolicyFileStatus = () => gw<PolicyFileStatus>("/policies/file");
+
+export const adoptPolicyFile = (by: string) =>
+  gwOrStatus<PolicyMeta>("/policies/file/adopt", { method: "POST", body: { by } }, [404, 409]);
+
 export const deletePolicy = (version: number) => gwOrStatus<unknown>(`/policies/${version}`, { method: "DELETE" }, [404, 409]);
 
 /** One `key=value` per line. Blank lines are ignored; the first `=` splits key from value. */

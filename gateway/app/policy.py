@@ -280,6 +280,23 @@ class PolicyStore:
             )
         )
 
+    @property
+    def file_policy(self) -> Policy:
+        return self._file_policy
+
+    async def adopt_file(self, active_version: int, who: str) -> int:
+        """Publish the policy file as the new active version on purpose (an admin chose to). Raises if the active
+        version changed meanwhile. The version is marked 'file_adopt', so a later deploy does not replace it."""
+        from .policy_registry import publish_meta
+
+        note = f"Adopted from the policy file by {who[:80]}"
+        version = int(await self._sink.save_policy(
+            self._file_policy.model_dump(mode="json"), status="active", created_by="file_adopt",
+            parent_version=active_version, meta=publish_meta(self._file_policy, "file_adopt", notes=note),
+            if_active_is=active_version))
+        await self.get(force=True)
+        return version
+
     async def _sync_file(self, active_version: int, active_body: dict[str, Any]) -> None:
         """Publish the policy file as a new version when its routing content differs from the active one.
 
