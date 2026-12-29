@@ -119,13 +119,13 @@ Model ids and prices are defined in `gateway/app/data/seed_policy.yaml`; verify 
 
 ### Error reporting
 
-Set `SENTRY_DSN` (Sentry, or a Sentry-compatible server such as GlitchTip) to report failures. Nothing is sent without it, and prompts and credentials are never included.
+Set `GATEWAY_OTEL_ENDPOINT` to export OpenTelemetry traces and metrics (`docs/observability.md`). Set `SENTRY_DSN` (Sentry, or a Sentry-compatible server such as GlitchTip) to report failures. Nothing is sent without it, and prompts and credentials are never included.
 
 ### Deploy: gateway on Render, dashboard on Vercel, Neon, Sentry, Resend
 
 Run the same setup per environment (production from `main`, another from `dev`), each with its own Neon branch, Sentry project and secrets.
 
-- **Gateway** (Render web service, root directory `gateway`): build `pip install uv && uv sync --frozen --no-dev`, start `uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/healthz`.
+- **Gateway** (Render web service, root directory `gateway`): build `pip install uv && uv sync --frozen --no-dev` (add `--extra otel` to export OpenTelemetry), start `uv run --no-sync uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/healthz`.
 - **Dashboard** (Vercel project, root directory `dashboard`).
 - **Database**: create the schema on each Neon branch. Only the gateway connects to it; the dashboard reads and writes through the gateway's `/dashboard/v1` API.
 
@@ -150,6 +150,8 @@ DATABASE_URL='<neon owner connection string>' uv run python scripts/migrate.py
 | gateway | `GATEWAY_DOCS_ENABLED` | serve `/docs` and `/openapi.json` (default: only when authentication is off) |
 | gateway | `GATEWAY_ENVIRONMENT` | `production`, `dev`, ... (shown in Sentry) |
 | gateway | `SENTRY_DSN` | DSN of a Sentry project (optional) |
+| gateway | `GATEWAY_OTEL_ENDPOINT` | OTLP/HTTP collector URL; traces and metrics are exported only when set (needs `uv sync --extra otel`; see `docs/observability.md`) |
+| gateway | `GATEWAY_FLAGS_TTL_S` | seconds an instance trusts the kill-switch flags (default 5) |
 | gateway | `GROQ_API_KEY`, `OPENROUTER_API_KEY` | provider keys (optional; the mock provider works without them) |
 | gateway | `GATEWAY_DISABLE_MOCK` | `1` once real providers are configured |
 | dashboard | `GATEWAY_URL` | the gateway's public address, e.g. `https://llm-gateway.onrender.com` |

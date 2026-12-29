@@ -123,6 +123,11 @@ class Settings(BaseSettings):
         default=None, validation_alias=AliasChoices("SENTRY_DSN", "GATEWAY_SENTRY_DSN")
     )
     sentry_traces_sample_rate: float = 0.0
+    # OpenTelemetry over OTLP/HTTP (ticket #79). Off unless an endpoint is set, e.g. https://otlp.example.com (the
+    # gateway appends /v1/traces and /v1/metrics). Credentials go in the standard OTEL_EXPORTER_OTLP_HEADERS variable.
+    otel_endpoint: str | None = Field(default=None, validation_alias=AliasChoices("GATEWAY_OTEL_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"))
+    otel_traces_sample_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    otel_metrics_interval_s: float = Field(default=30.0, ge=1.0)
     environment: str = Field(
         default="local", validation_alias=AliasChoices("VERCEL_ENV", "GATEWAY_ENVIRONMENT")
     )
