@@ -156,7 +156,7 @@ class _Registry:
         return self._r.get(name, spec)
 
 
-async def capture_some(n=3):
+async def capture_some(n=3, prompt="question {i}?"):
     own = PostgresSink(DSN)
     await own.open(migrate=True)
     uid = "usr_cpe" + uuid.uuid4().hex[:9]
@@ -168,7 +168,7 @@ async def capture_some(n=3):
                            ("key_" + uid[4:], key[:12], hash_key(key), uid))
     async with make_gateway(sink_obj=own, sink="postgres", database_url=DSN, capture_content_rate=1.0, auth="required") as (c, _):
         for i in range(n):
-            assert (await c.post("/v1/chat/completions", json=chat(f"question {i}?"), headers=bearer(key))).status_code == 200
+            assert (await c.post("/v1/chat/completions", json=chat(prompt.format(i=i)), headers=bearer(key))).status_code == 200
         await settle()
 
 
@@ -189,6 +189,24 @@ async def test_captured_traffic_is_scored_by_validators_and_an_independent_judge
     async with sink.pool.connection() as conn:  # the judge calls are recorded as internal spans
         cur = await conn.execute("SELECT count(*) FROM spans WHERE origin = 'internal' AND node_role = 'quality_judge'")
         assert (await cur.fetchone())[0] == 3
+
+
+@pg
+async def test_a_small_judge_budget_covers_every_task_type_not_just_the_busiest(sink):
+    await capture_some(4)  # four chat requests first, then one that is plainly a summarization
+    await capture_some(1, prompt="Please summarize this paragraph: the cat sat on the mat and then slept all afternoon.")
+    cp, ps, store = build_plane(sink)
+
+    class Budget:
+        async def get(self):
+            pol = await ps.get()
+            return pol.model_copy(update={"evaluation": pol.evaluation.model_copy(update={"max_judge_calls_per_tick": 2})})
+
+    cp.ctx.extras["policy_store"] = Budget()
+    assert (await cp.tick("manual")).status == "completed"
+    judged = [r for r in await store.scores_for(source="traffic") if r["evaluator"].startswith("judge:")]
+    assert len(judged) == 2 and {r["task_type"] for r in judged} == {"chat", "summarization"}
+    assert len([r for r in await store.scores_for(evaluator_prefix="validator")]) == 5  # validators are cheap: all scored
 
 
 @pg

@@ -87,6 +87,52 @@ def guarded(ctx: CPContext, name: str, fn: Node, persist: Callable[[CPState], Aw
     return run
 
 
+def summarize_cells(spans: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Per (task type, model): volume, real and shadow cost, error, retry and fallback rates, latency and the gateway's
+    own overhead (ARCHITECTURE.md section 3, ticket #58). Pure, so it is tested without a database."""
+    cells: dict[tuple[str, str], dict[str, Any]] = {}
+    for s in spans:
+        key = (s["task_type"] or "(none)", s["model"] or "(none)")
+        c = cells.setdefault(key, {"n": 0, "errors": 0, "fallbacks": 0, "retried": 0, "lat": [], "over": [],
+                                   "cost": 0.0, "shadow": 0.0, "tokens": 0})
+        c["n"] += 1
+        c["errors"] += s["status"] != "ok"
+        c["fallbacks"] += bool(s["fell_back"])
+        c["retried"] += (s.get("attempt_count") or 1) > 1
+        if s["latency_ms"] is not None:
+            c["lat"].append(float(s["latency_ms"]))
+        if s.get("overhead_ms") is not None:
+            c["over"].append(float(s["overhead_ms"]))
+        c["cost"] += s.get("cost_usd") or 0.0
+        c["shadow"] += s["shadow_cost_usd"] or 0.0
+        c["tokens"] += (s["prompt_tokens"] or 0) + (s["completion_tokens"] or 0)
+    out = []
+    for (task, model), c in sorted(cells.items()):
+        lat, over = sorted(c["lat"]), sorted(c["over"])
+        out.append({
+            "task_type": task, "model": model, "n": c["n"], "error_rate": c["errors"] / c["n"],
+            "fallback_rate": c["fallbacks"] / c["n"], "retry_rate": c["retried"] / c["n"],
+            "cost_usd": round(c["cost"], 8), "shadow_cost_usd": round(c["shadow"], 8), "tokens": c["tokens"],
+            "p50_ms": percentile(lat, 0.5) if lat else None, "p95_ms": percentile(lat, 0.95) if lat else None,
+            "overhead_p50_ms": percentile(over, 0.5) if over else None,
+            "overhead_p95_ms": percentile(over, 0.95) if over else None,
+        })
+    return out
+
+
+def stratify(spans: list[dict[str, Any]], key: str = "task_type") -> list[dict[str, Any]]:
+    """Reorder spans round-robin across `key` (oldest first inside each group). A tick with a small judge budget then
+    spreads it over every task type instead of spending it all on whichever one had the burst (ticket #58)."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for s in spans:
+        groups.setdefault(s[key] or "(none)", []).append(s)
+    out: list[dict[str, Any]] = []
+    queues = list(groups.values())
+    for i in range(max((len(q) for q in queues), default=0)):
+        out.extend(q[i] for q in queues if i < len(q))
+    return out
+
+
 # ---- nodes --------------------------------------------------------------------------------------------------
 
 def make_core_nodes(ctx: CPContext) -> dict[str, Node]:
@@ -102,31 +148,12 @@ def make_core_nodes(ctx: CPContext) -> dict[str, Node]:
         return {"spans": spans, "next_watermark": last, "stats": stats}
 
     async def enrich(state: CPState) -> dict[str, Any]:
-        cells: dict[tuple[str, str], dict[str, Any]] = {}
-        for s in state.get("spans", []):
-            key = (s["task_type"] or "(none)", s["model"] or "(none)")
-            c = cells.setdefault(key, {"n": 0, "errors": 0, "fallbacks": 0, "lat": [], "shadow": 0.0, "tokens": 0})
-            c["n"] += 1
-            c["errors"] += s["status"] != "ok"
-            c["fallbacks"] += bool(s["fell_back"])
-            if s["latency_ms"] is not None:
-                c["lat"].append(float(s["latency_ms"]))
-            c["shadow"] += s["shadow_cost_usd"] or 0.0
-            c["tokens"] += (s["prompt_tokens"] or 0) + (s["completion_tokens"] or 0)
-        out = []
-        for (task, model), c in sorted(cells.items()):
-            lat = sorted(c["lat"])
-            out.append({
-                "task_type": task, "model": model, "n": c["n"], "error_rate": c["errors"] / c["n"],
-                "fallback_rate": c["fallbacks"] / c["n"], "shadow_cost_usd": round(c["shadow"], 8),
-                "tokens": c["tokens"], "p50_ms": percentile(lat, 0.5) if lat else None,
-                "p95_ms": percentile(lat, 0.95) if lat else None,
-            })
+        spans = state.get("spans", [])
         origins: dict[str, int] = {}
-        for s in state.get("spans", []):
+        for s in spans:
             origins[s["origin"]] = origins.get(s["origin"], 0) + 1
-        stats = {**state.get("stats", {}), "cells": out[:100], "origins": origins,
-                 "with_content": sum(1 for s in state.get("spans", []) if s["has_content"])}
+        stats = {**state.get("stats", {}), "cells": summarize_cells(spans)[:100], "origins": origins,
+                 "with_content": sum(1 for s in spans if s["has_content"])}
         return {"stats": stats}
 
     async def commit(state: CPState) -> dict[str, Any]:
