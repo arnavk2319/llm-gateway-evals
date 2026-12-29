@@ -359,6 +359,15 @@ class PostgresSink:
             r = await cur.fetchone() or {}
             return {"day_req": int(r.get("day_req") or 0), "day_tok": int(r.get("day_tok") or 0), "window_req": int(r.get("window_req") or 0)}
 
+    async def provider_calls_since(self, since: datetime) -> dict[str, int]:
+        """Calls made to each provider since `since`, from the attempt records (failed attempts count: the provider
+        saw them). All instances and the gateway's own calls are included."""
+        async with self._pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT a.provider, count(*) FROM attempts a JOIN spans s ON s.span_id = a.span_id "
+                "WHERE s.created_at >= %s AND a.provider IS NOT NULL GROUP BY a.provider", (since,))
+            return {str(p): int(n) for p, n in await cur.fetchall()}
+
     async def touch_api_key(self, key_id: str) -> None:
         async with self._pool.connection() as conn:
             await conn.execute("UPDATE api_keys SET last_used_at = now() WHERE id = %s", (key_id,))

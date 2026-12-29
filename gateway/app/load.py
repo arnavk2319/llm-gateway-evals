@@ -20,6 +20,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 WINDOW_S = 60.0
@@ -45,6 +46,11 @@ class LoadTracker:
         self._global = 0
         self._inflight: dict[str, int] = {}
         self._calls: dict[str, deque[float]] = {}  # start times of recent calls, for the per-minute budget
+        self._tokens: dict[str, deque[tuple[float, int]]] = {}  # (finish time, tokens) for the tokens-per-minute budget
+        # Calls today per provider: what the stored records said at the last refresh, plus what this process started since.
+        self._day = ""
+        self._today: dict[str, int] = {}
+        self._base: dict[str, tuple[int, int]] = {}  # provider -> (stored count, local count when it was read)
         self.shed_global = 0
         self.shed_provider: dict[str, int] = {}
 
@@ -76,12 +82,51 @@ class LoadTracker:
             q.popleft()
         return q
 
+    def _utc_day(self) -> str:
+        return datetime.now(UTC).date().isoformat()
+
+    def _roll_day(self) -> None:
+        day = self._utc_day()
+        if day != self._day:
+            self._day, self._today, self._base = day, {}, {}
+
+    def calls_today(self, provider: str) -> int:
+        self._roll_day()
+        stored, at = self._base.get(provider, (0, 0))
+        return stored + max(0, self._today.get(provider, 0) - at)
+
+    def set_stored_today(self, counts: dict[str, int], day: str) -> None:
+        """Calls per provider today according to the stored records (all instances, internal calls included)."""
+        self._roll_day()
+        if day != self._day:
+            return
+        for provider, n in counts.items():
+            self._base[provider] = (n, self._today.get(provider, 0))
+
+    def note_tokens(self, provider: str, tokens: int) -> None:
+        if tokens > 0:
+            self._tokens.setdefault(provider, deque()).append((self._clock(), tokens))
+
+    def _tokens_last_minute(self, provider: str, now: float) -> int:
+        q = self._tokens.get(provider)
+        if not q:
+            return 0
+        while q and now - q[0][0] >= WINDOW_S:
+            q.popleft()
+        return sum(n for _, n in q)
+
     def has_capacity(self, provider: str, spec: Any) -> bool:
         cap = getattr(spec, "max_concurrency", None)
         if cap and self.inflight(provider) >= cap:
             return False
         rpm = getattr(spec, "rpm_limit", None)
-        return not (rpm and len(self._recent(provider, self._clock())) >= rpm)
+        if rpm and len(self._recent(provider, self._clock())) >= rpm:
+            return False
+        rpd = getattr(spec, "rpd_limit", None)
+        if rpd and self.calls_today(provider) >= rpd:
+            return False
+        tpm = getattr(spec, "tpm_limit", None)
+        return not (tpm and self._tokens_last_minute(provider, self._clock()) >= tpm)
 
     def acquire(self, provider: str, spec: Any) -> Slot | None:
         """Take a slot for a call that is about to start, or None when the provider is at a limit."""
@@ -89,6 +134,8 @@ class LoadTracker:
             return None
         self._inflight[provider] = self.inflight(provider) + 1
         self._recent(provider, self._clock()).append(self._clock())
+        self._roll_day()
+        self._today[provider] = self._today.get(provider, 0) + 1
 
         def release() -> None:
             self._inflight[provider] = max(0, self.inflight(provider) - 1)
@@ -107,6 +154,14 @@ class LoadTracker:
             q = self._recent(provider, now)
             if len(q) >= rpm:
                 wait = max(wait, q[0] + WINDOW_S - now)
+        tpm = getattr(spec, "tpm_limit", None)
+        tq = self._tokens.get(provider)
+        if tpm and tq and self._tokens_last_minute(provider, now) >= tpm:
+            wait = max(wait, tq[0][0] + WINDOW_S - now)
+        rpd = getattr(spec, "rpd_limit", None)
+        if rpd and self.calls_today(provider) >= rpd:
+            tomorrow = (datetime.now(UTC) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            wait = max(wait, min(3600.0, (tomorrow - datetime.now(UTC)).total_seconds()))  # an hour at most: clients treat huge values badly
         return wait
 
     def load_factor(self, provider: str, spec: Any) -> float:
@@ -128,9 +183,11 @@ class LoadTracker:
                 p: {
                     "inflight": self.inflight(p),
                     "calls_last_minute": len(self._recent(p, now)),
+                    "calls_today": self.calls_today(p),
+                    "tokens_last_minute": self._tokens_last_minute(p, now),
                     "shed": self.shed_provider.get(p, 0),
                 }
-                for p in sorted(set(self._inflight) | set(self._calls) | set(self.shed_provider))
+                for p in sorted(set(self._inflight) | set(self._calls) | set(self.shed_provider) | set(self._today))
             },
         }
 

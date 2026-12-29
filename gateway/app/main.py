@@ -39,6 +39,7 @@ from .lineage import Lineage
 from .load import LoadTracker, RetryBudget
 from .policy import PolicyStore
 from .probes import run_probes
+from .provider_usage import run_refresh
 from .providers.health import ProviderHealth
 from .providers.registry import ProviderRegistry
 from .schemas import ChatRequest
@@ -112,6 +113,12 @@ async def _emit(
     """Write spans and tagged log events to the event store. Never raises."""
     if latency_ms is None:
         latency_ms = (time.monotonic() - state.get("started", time.monotonic())) * 1000
+    try:  # tokens a provider just spent count against its tokens-per-minute budget
+        route = state.get("selected_route")
+        if usage and route is not None:
+            rt.deps.load.note_tokens(route.primary.provider, int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0)))
+    except Exception:
+        log.debug("token accounting failed", exc_info=True)
     # Requests rejected before profiling (bad credential, validation) are log events only:
     # anyone can send those, so they must not create spans or runs.
     rejected = bool(state.get("error")) and not state.get("task_profile")
@@ -242,10 +249,12 @@ def create_app(
             ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
         probe_task = asyncio.create_task(run_probes(deps)) if settings.health_probes != "off" else None
+        usage_task = asyncio.create_task(run_refresh(deps, sink_))
         yield
-        if probe_task is not None:
-            probe_task.cancel()
-            await asyncio.gather(probe_task, return_exceptions=True)
+        for t in (probe_task, usage_task):
+            if t is not None:
+                t.cancel()
+        await asyncio.gather(*(t for t in (probe_task, usage_task) if t is not None), return_exceptions=True)
         await client.aclose()
         await sink_.close()
 
