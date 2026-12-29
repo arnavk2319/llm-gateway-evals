@@ -158,11 +158,14 @@ class PolicyMeta(_Body):
 def build_router(settings: Settings) -> APIRouter:
     token = (settings.dashboard_token or "").encode()
 
-    def _sink(request: Request) -> Any:
+    def _check_token(request: Request) -> None:
         header = request.headers.get("authorization", "")
         supplied = header[7:].strip().encode() if header[:7].lower() == "bearer " else b""
         if not supplied or not hmac.compare_digest(supplied, token):
             raise HTTPException(status_code=401, detail="unauthorized", headers={"www-authenticate": "Bearer"})
+
+    def _sink(request: Request) -> Any:
+        _check_token(request)
         sink = request.app.state.rt.sink
         if getattr(sink, "pool", None) is None:
             raise _error(503, "the dashboard API needs the Postgres sink")
@@ -395,6 +398,13 @@ def build_router(settings: Settings) -> APIRouter:
         if cp is None:
             raise _error(503, "the control plane is not running (it needs the Postgres sink)")
         return cp
+
+    @router.get("/health/circuits")
+    async def health_circuits(request: Request):
+        """Per-provider and per-model circuit state of this gateway instance, for the Models page. Needs the token but
+        not the database."""
+        _check_token(request)
+        return ok(request.app.state.rt.deps.health.snapshot())
 
     @router.get("/evaluation/quality")
     async def evaluation_quality(request: Request, _: DashboardStore = Depends(authorize)):
