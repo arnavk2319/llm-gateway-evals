@@ -46,3 +46,31 @@
 {"id": "nat-agen-06", "task_type": "agent_tool", "messages": [{"role": "user", "content": "Find what the docs say about webhook retries."}], "request": {"tools": [{"type": "function", "function": {"name": "search_docs", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}}]}}
 {"id": "nat-agen-07", "task_type": "agent_tool", "messages": [{"role": "user", "content": "Search for the onboarding checklist for new admins."}], "request": {"tools": [{"type": "function", "function": {"name": "search_docs", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}}]}}
 {"id": "nat-agen-08", "task_type": "agent_tool", "messages": [{"role": "user", "content": "Look up the supported file formats for upload."}], "request": {"tools": [{"type": "function", "function": {"name": "search_docs", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}}}}]}}
+{"id": "nat-code-09", "task_type": "code", "messages": [{"role": "user", "content": "Why does `git rebase` keep reporting a conflict in package.json?"}]}
+{"id": "nat-code-10", "task_type": "code", "messages": [{"role": "user", "content": "Write a bash one-liner that deletes all .log files older than 7 days."}]}
+{"id": "nat-code-11", "task_type": "code", "messages": [{"role": "user", "content": "Can you add type hints to this Python class so mypy stops complaining?"}]}
+{"id": "nat-code-12", "task_type": "code", "messages": [{"role": "user", "content": "What's the difference between a left join and an inner join in Postgres?"}]}
+{"id": "nat-code-13", "task_type": "code", "messages": [{"role": "user", "content": "My Dockerfile build fails with 'npm ERR! code ERESOLVE'. How do I fix it?"}]}
+{"id": "nat-code-14", "task_type": "code", "messages": [{"role": "user", "content": "Rewrite this callback as async/await in JavaScript."}]}
+{"id": "nat-code-15", "task_type": "code", "messages": [{"role": "user", "content": "Explain why this Rust borrow checker error happens: cannot borrow `v` as mutable more than once."}]}
+{"id": "nat-code-16", "task_type": "code", "messages": [{"role": "user", "content": "Give me a CSS rule that centers a div both vertically and horizontally."}]}
+{"id": "nat-code-17", "task_type": "code", "messages": [{"role": "user", "content": "How do I paginate a GraphQL query with cursors?"}]}
+{"id": "nat-code-18", "task_type": "code", "messages": [{"role": "user", "content": "Write a unit test in pytest for a function that parses ISO dates."}]}
+{"id": "nat-code-19", "task_type": "code", "messages": [{"role": "user", "content": "In TypeScript, how do I narrow a union type inside a switch?"}]}
+{"id": "nat-code-20", "task_type": "code", "messages": [{"role": "user", "content": "Why is my SQL query doing a sequential scan even though there's an index on created_at?"}]}
+{"id": "nat-chat-09", "task_type": "chat", "messages": [{"role": "user", "content": "What's a good way to react when a friend cancels plans last minute?"}]}
+{"id": "nat-chat-10", "task_type": "chat", "messages": [{"role": "user", "content": "I'm having a bug in my sleep schedule, any tips for waking up earlier?"}]}
+{"id": "nat-chat-11", "task_type": "chat", "messages": [{"role": "user", "content": "What function does the pancreas serve in digestion?"}]}
+{"id": "nat-chat-12", "task_type": "chat", "messages": [{"role": "user", "content": "Can you suggest some rust-proof ways to store camping gear?"}]}
+{"id": "nat-chat-13", "task_type": "chat", "messages": [{"role": "user", "content": "Recommend a good book to read on a long flight."}]}
+{"id": "nat-chat-14", "task_type": "chat", "messages": [{"role": "user", "content": "How do I politely decline a wedding invitation?"}]}
+{"id": "nat-chat-15", "task_type": "chat", "messages": [{"role": "user", "content": "What should I cook for a dinner party with a java-themed coffee tasting?"}]}
+{"id": "nat-chat-16", "task_type": "chat", "messages": [{"role": "user", "content": "Give me ideas for a team offsite where we implement a no-meeting day."}]}
+{"id": "nat-chat-17", "task_type": "chat", "messages": [{"role": "user", "content": "Explain the plot of Hamlet in a few sentences."}]}
+{"id": "nat-chat-18", "task_type": "chat", "messages": [{"role": "user", "content": "What are the pros and cons of renting versus buying a home?"}]}
+{"id": "nat-chat-19", "task_type": "chat", "messages": [{"role": "user", "content": "Help me write a kind message to a neighbour about their loud music."}]}
+{"id": "nat-chat-20", "task_type": "chat", "messages": [{"role": "user", "content": "How do I stay motivated when training for a marathon?"}]}
+{"id": "nat-chat-21", "task_type": "chat", "messages": [{"role": "user", "content": "What's the best way to learn a new language as an adult?"}]}
+{"id": "nat-chat-22", "task_type": "chat", "messages": [{"role": "user", "content": "Why do cats purr?"}]}
+{"id": "nat-chat-23", "task_type": "chat", "messages": [{"role": "user", "content": "Tell me a fun fact about the Roman Empire."}]}
+{"id": "nat-chat-24", "task_type": "chat", "messages": [{"role": "user", "content": "Suggest a name for my bakery that sounds warm and modern."}]}

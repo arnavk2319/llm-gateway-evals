@@ -137,7 +137,7 @@ class ControlPlaneStore:
                       s.profile, s.policy_version, s.policy_status_served, s.provider, s.model, s.family,
                       s.route_reason, s.status, s.error_class, s.prompt_tokens, s.completion_tokens,
                       s.cost_usd::float AS cost_usd, s.shadow_cost_usd::float AS shadow_cost_usd, s.latency_ms,
-                      s.attempt_count, s.fell_back, s.user_id, s.created_at,
+                      s.attempt_count, s.fell_back, s.overhead_ms::float AS overhead_ms, s.user_id, s.created_at,
                       (c.span_id IS NOT NULL) AS has_content
                FROM spans s LEFT JOIN span_content c ON c.span_id = s.span_id
                WHERE (s.created_at, s.span_id) > (%s, %s)

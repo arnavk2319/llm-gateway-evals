@@ -98,7 +98,7 @@ async function AdminVersions({ notice }: { notice?: string }) {
               {versions.map((v) => (
                 <tr key={v.version} style={{ height: 44 }}>
                   <td>
-                    <Link href={`/routing/policy/${v.version}`}>
+                    <Link href={`/admin/policy/${v.version}`}>
                       <strong>v{v.version}</strong>
                     </Link>
                   </td>
