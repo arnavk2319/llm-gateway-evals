@@ -122,3 +122,21 @@ async def test_the_usage_endpoint_shows_used_and_limit(acct):
         d = r.json()
         assert d["dailyRequests"] == {"used": 1, "limit": 10} and d["requests30d"]["used"] == 1 and d["dailyTokens"]["limit"] == 0
         assert (await c.get(f"/dashboard/v1/users/{uid}/usage")).status_code == 401
+
+
+@pg
+async def test_provider_calls_come_from_the_attempt_records(acct):
+    from datetime import UTC, datetime
+
+    dsn, own, uid, key = acct
+    day_start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    probe = PostgresSink(dsn)
+    await probe.open(migrate=True)
+    before = (await probe.provider_calls_since(day_start)).get("mock", 0)
+    async with gateway(dsn, own) as (c, _):
+        for _ in range(3):
+            assert (await post(c, key)).status_code == 200
+        await settle()
+    after = (await probe.provider_calls_since(day_start)).get("mock", 0)
+    await probe.close()
+    assert after - before == 3

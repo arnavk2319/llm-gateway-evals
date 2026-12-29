@@ -60,6 +60,10 @@ class ProviderSpec(BaseModel):
     # published rate limit belongs here, so we slow down before it starts answering 429.
     max_concurrency: int | None = Field(default=None, ge=1)
     rpm_limit: int | None = Field(default=None, ge=1)
+    # Daily request cap (UTC day), counted from the stored request records so every instance shares it, and a soft
+    # tokens-per-minute cap (tokens are known only once a call ends, so a few long calls can run past it).
+    rpd_limit: int | None = Field(default=None, ge=1)
+    tpm_limit: int | None = Field(default=None, ge=1)
     # May this provider judge prompts and replies that users contributed to evaluation (ADR 0003)? Off unless you have
     # verified the provider does not log or train on them. Golden sets and the gateway's own calls are not affected.
     judge_ok: bool = False
