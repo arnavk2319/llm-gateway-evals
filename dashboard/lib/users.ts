@@ -22,6 +22,12 @@ export async function setEvalSampling(userId: string, enabled: boolean): Promise
   return r.ok;
 }
 
+export type Usage = { dailyRequests: Meter; dailyTokens: Meter; requests30d: Meter };
+export type Meter = { used: number; limit: number }; // limit 0 means no limit
+
+/** Requests and tokens used against the account's limits. */
+export const userUsage = (userId: string) => gw<Usage>(`/users/${enc(userId)}/usage`);
+
 /** Everything the gateway holds about an account, for the person it belongs to. */
 export const exportUser = (userId: string) => gw<Record<string, unknown>>(`/users/${enc(userId)}/export`);
 

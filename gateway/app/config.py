@@ -69,7 +69,13 @@ class Settings(BaseSettings):
     forgot_per_hour: int = 5
     # Browser origins allowed to call the gateway directly (comma-separated). Empty means none: server-to-server only.
     cors_origins: str = ""
+    # Quotas per user, counted from the stored request records so they survive restarts and are shared by every
+    # instance (refreshed every 15 s, plus what this instance has admitted since; a soft limit: requests still in
+    # flight can overshoot it a little). The monthly window is the last 30 days, which is also the default retention.
+    # Keys with no owner (GATEWAY_API_KEYS) and a gateway with no database fall back to a per-process daily request count.
     user_daily_requests: int = 0
+    user_monthly_requests: int = 0
+    user_daily_tokens: int = 0
     docs_enabled: bool | None = None  # the interactive API docs; unset means on only when authentication is off
 
     # --- authentication
