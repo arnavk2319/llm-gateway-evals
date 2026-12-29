@@ -47,6 +47,7 @@ class CPContext:
     settle_s: float = 5.0
     budget_s: float = 240.0
     stale_after_h: float = 2.0
+    retention_days: int = 30  # spans, runs and log events older than this are deleted at the end of a tick; 0 keeps all
     clock: Callable[[], float] = time.monotonic
     started: float = 0.0
     extras: dict[str, Any] = field(default_factory=dict)  # providers, policy, sink, ... for later nodes
@@ -133,7 +134,8 @@ def make_core_nodes(ctx: CPContext) -> dict[str, Node]:
         if nxt is not None:
             await store.set_watermark(nxt[0], nxt[1])
         purged = await store.purge_expired_content()
-        return {"stats": {**state.get("stats", {}), "watermark_advanced": nxt is not None, "purged_content": purged}}
+        pruned = await store.prune_old(ctx.retention_days)
+        return {"stats": {**state.get("stats", {}), "watermark_advanced": nxt is not None, "purged_content": purged, "pruned": pruned}}
 
     return {"collect_window": collect_window, "enrich": enrich, "commit": commit}
 

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { decideSignup, normalizeEmail, signupConfig, startsVerified, validateCredentials } from "@/lib/accounts";
+import { limited } from "@/lib/abuse";
 import { issueLink } from "@/lib/mailflow";
 import { sameOrigin, sessionCookie } from "@/lib/auth";
 import { hashPassword } from "@/lib/password";
@@ -14,6 +15,7 @@ export async function POST(req: Request) {
   const back = (error: string) => NextResponse.redirect(new URL(`/signup?error=${error}`, req.url), 303);
 
   if (!authConfig().ok) return back("unconfigured");
+  if (await limited("signup", req)) return back("limited");
 
   const email = normalizeEmail(form?.get("email"));
   const password = String(form?.get("password") ?? "");

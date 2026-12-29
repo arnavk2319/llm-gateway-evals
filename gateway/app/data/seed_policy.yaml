@@ -34,6 +34,9 @@ providers:
     # bought), so the limit belongs to the provider, not to each model.
     max_concurrency: 4
     rpm_limit: 20
+    # Also available per provider: `rpd_limit` (calls per UTC day, shared by every instance; the free tier allows 50 under
+    # 10 credits and 1,000 above) and `tpm_limit` (soft tokens per minute; Groq's free gpt-oss is about 8,000). Left unset
+    # here because they depend on the account's plan: set them in a published policy version.
     # Only endpoints OpenRouter classifies as not storing or training on prompts. A model with no such endpoint
     # answers 404, which the router treats as "unavailable" and falls back. Check with scripts/probe_openrouter.py.
     request_extra:

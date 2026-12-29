@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import functools
+import hmac
 import json
 import logging
 import random
@@ -16,8 +17,10 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
+from starlette.middleware.cors import CORSMiddleware
 
 from . import capture, observability
+from .audit import AuditMiddleware
 from .auth import Authenticator, AuthError
 from .config import ENV_FILES, Settings
 from .control_plane.api import build_router as build_control_plane_router
@@ -36,6 +39,7 @@ from .lineage import Lineage
 from .load import LoadTracker, RetryBudget
 from .policy import PolicyStore
 from .probes import run_probes
+from .provider_usage import run_refresh
 from .providers.health import ProviderHealth
 from .providers.registry import ProviderRegistry
 from .schemas import ChatRequest
@@ -78,6 +82,23 @@ def _usage_from_body(body: dict[str, Any] | None) -> tuple[dict[str, int], int]:
     return usage, chars
 
 
+def _is_dashboard(request: Request, settings: Settings) -> bool:
+    token = (settings.dashboard_token or "").encode()
+    header = request.headers.get("authorization", "")
+    supplied = header[7:].strip().encode() if header[:7].lower() == "bearer " else b""
+    return bool(token) and bool(supplied) and hmac.compare_digest(supplied, token)
+
+
+def client_ip(request: Request, trusted_hops: int) -> str | None:
+    """The caller's address: the Nth from the right of X-Forwarded-For when `trusted_hops` proxies sit in front (the
+    entries to the left are whatever the caller sent), else the socket address."""
+    if trusted_hops > 0:
+        parts = [p.strip() for p in request.headers.get("x-forwarded-for", "").split(",") if p.strip()]
+        if len(parts) >= trusted_hops:
+            return parts[-trusted_hops]
+    return request.client.host if request.client else None
+
+
 async def _emit(
     rt: Runtime,
     state: dict[str, Any],
@@ -92,6 +113,12 @@ async def _emit(
     """Write spans and tagged log events to the event store. Never raises."""
     if latency_ms is None:
         latency_ms = (time.monotonic() - state.get("started", time.monotonic())) * 1000
+    try:  # tokens a provider just spent count against its tokens-per-minute budget
+        route = state.get("selected_route")
+        if usage and route is not None:
+            rt.deps.load.note_tokens(route.primary.provider, int(usage.get("prompt_tokens", 0)) + int(usage.get("completion_tokens", 0)))
+    except Exception:
+        log.debug("token accounting failed", exc_info=True)
     # Requests rejected before profiling (bad credential, validation) are log events only:
     # anyone can send those, so they must not create spans or runs.
     rejected = bool(state.get("error")) and not state.get("task_profile")
@@ -215,17 +242,19 @@ def create_app(
         if settings.control_plane_enabled and pool is not None:
             ctx = CPContext(
                 store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
-                budget_s=settings.cp_tick_budget_s, stale_after_h=settings.cp_stale_after_h,
+                budget_s=settings.cp_tick_budget_s, stale_after_h=settings.cp_stale_after_h, retention_days=settings.retention_days,
                 extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
                         "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
             )
             ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
         probe_task = asyncio.create_task(run_probes(deps)) if settings.health_probes != "off" else None
+        usage_task = asyncio.create_task(run_refresh(deps, sink_))
         yield
-        if probe_task is not None:
-            probe_task.cancel()
-            await asyncio.gather(probe_task, return_exceptions=True)
+        for t in (probe_task, usage_task):
+            if t is not None:
+                t.cancel()
+        await asyncio.gather(*(t for t in (probe_task, usage_task) if t is not None), return_exceptions=True)
         await client.aclose()
         await sink_.close()
 
@@ -236,8 +265,13 @@ def create_app(
         openapi_url="/openapi.json" if settings.docs_on else None,
     )
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
+    if settings.cors_origin_list:  # off by default: the gateway is for servers; a browser app needs its origin listed
+        app.add_middleware(
+            CORSMiddleware, allow_origins=settings.cors_origin_list, allow_credentials=False, allow_methods=["GET", "POST", "OPTIONS"],
+            allow_headers=["authorization", "content-type", "idempotency-key"], max_age=600)
     if settings.dashboard_api_enabled:  # off unless a 32+ character token is configured (ADR 0001)
         app.include_router(build_dashboard_router(settings))
+        app.add_middleware(AuditMiddleware)
 
     if settings.control_plane_enabled:  # off unless a 32+ character token is configured (ADR 0002)
         app.include_router(build_control_plane_router(settings))
@@ -246,15 +280,24 @@ def create_app(
     async def healthz(request: Request):
         rt: Runtime = request.app.state.rt
         policy = await rt.policy_store.get()
+        # A public probe answers only "up". What the gateway is made of (sink, policy version, which providers are
+        # failing) is for the dashboard's token, or for local development.
+        if not (settings.debug_enabled or _is_dashboard(request, settings)):
+            return {"ok": True}
         return {"ok": True, "sink": type(rt.sink).__name__, "policy_version": policy.version, "circuits": rt.deps.health.snapshot()}
 
     @app.get("/v1/models")
     async def models(request: Request):
         rt: Runtime = request.app.state.rt
+        try:  # which models exist is for credentialed callers, as with OpenAI
+            principal = await rt.deps.auth.authenticate(request.headers.get("authorization"), client_ip(request, settings.trusted_proxy_hops))
+        except AuthError as e:
+            return JSONResponse({"error": {"message": e.description, "type": e.error, "code": e.error}}, status_code=e.status, headers=e.headers)
         policy = await rt.policy_store.get()
+        visible = [m for m in policy.available_models() if not principal.allowed_models or m.id in principal.allowed_models]
         data = [{"id": "auto", "object": "model", "owned_by": "gateway"}] + [
             {"id": m.id, "object": "model", "owned_by": m.provider, "tier": m.tier, "family": m.family}
-            for m in policy.available_models()
+            for m in visible
         ]
         return {"object": "list", "data": data}
 
@@ -282,6 +325,7 @@ def create_app(
     async def chat_completions(req: ChatRequest, request: Request):
         rt: Runtime = request.app.state.rt
         headers = {k.lower(): v for k, v in request.headers.items()}
+        headers["x-gateway-client-ip"] = client_ip(request, settings.trusted_proxy_hops) or ""  # never the caller's own header
 
         idem = headers.get("idempotency-key")
         idem_ns = namespace(headers.get("authorization"))
@@ -291,7 +335,7 @@ def create_app(
                 # A replay skips the graph, so check the credential here: a key revoked since the original call, or
                 # one over its limits, must not be served from the cache.
                 try:
-                    await rt.deps.auth.authenticate(headers.get("authorization"))
+                    await rt.deps.auth.authenticate(headers.get("authorization"), headers.get("x-gateway-client-ip") or None)
                 except AuthError:
                     hit = None
             if hit is not None:

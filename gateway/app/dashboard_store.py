@@ -126,6 +126,65 @@ class DashboardStore:
             await self._all("DELETE FROM span_content WHERE user_id = %s RETURNING span_id", [user_id])
         return bool(rows)
 
+    async def user_usage(self, user_id: str) -> dict[str, int]:
+        """Requests today and in the last 30 days, and tokens today (UTC), for the quota display."""
+        now = datetime.now(UTC)
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        r = await self._one(
+            "SELECT count(*) FILTER (WHERE created_at >= %s) AS day_req, "
+            "coalesce(sum(coalesce(prompt_tokens,0) + coalesce(completion_tokens,0)) FILTER (WHERE created_at >= %s), 0)::bigint AS day_tok, "
+            "count(*) AS window_req FROM spans WHERE user_id = %s AND origin = 'external' AND created_at >= %s",
+            [day_start, day_start, user_id, min(day_start, now - timedelta(days=30))],
+        )
+        r = r or {}
+        return {"day_req": int(r.get("day_req") or 0), "day_tok": int(r.get("day_tok") or 0), "window_req": int(r.get("window_req") or 0)}
+
+    async def export_user(self, user_id: str, *, max_spans: int = 20_000, max_content: int = 500) -> dict[str, Any] | None:
+        """Everything held about one account, for the person it belongs to (never the password hash or key hashes)."""
+        u = await self._one(
+            "SELECT id, email, role, created_at, last_login_at, email_verified_at, allow_eval_sampling FROM users WHERE id = %s", [user_id])
+        if u is None:
+            return None
+        keys = await self._all(
+            "SELECT id, name, key_prefix, status, allowed_models, rate_limit_per_min, expires_at, created_at, last_used_at "
+            "FROM api_keys WHERE user_id = %s ORDER BY created_at", [user_id])
+        spans = await self._all(
+            "SELECT created_at, run_id, span_id, origin, task_type, provider, model, route_reason, status, error_class, "
+            "prompt_tokens, completion_tokens, cost_usd::float AS cost_usd, latency_ms, api_key_name FROM spans "
+            "WHERE user_id = %s ORDER BY created_at DESC LIMIT %s", [user_id, max_spans + 1])
+        content = await self._all(
+            "SELECT span_id, captured_at, expires_at, messages, reply, tool_calls FROM span_content WHERE user_id = %s "
+            "ORDER BY captured_at DESC LIMIT %s", [user_id, max_content + 1])
+        return {
+            "exported_at": iso(datetime.now(UTC)), "account": {**u, "created_at": iso(u["created_at"]), "last_login_at": iso(u["last_login_at"]),
+                                                              "email_verified_at": iso(u["email_verified_at"])},
+            "api_keys": [{**k, "expires_at": iso(k["expires_at"]), "created_at": iso(k["created_at"]), "last_used_at": iso(k["last_used_at"])} for k in keys],
+            "requests": [{**r, "created_at": iso(r["created_at"])} for r in spans[:max_spans]], "requests_truncated": len(spans) > max_spans,
+            "captured_content": [{**c, "captured_at": iso(c["captured_at"]), "expires_at": iso(c["expires_at"])} for c in content[:max_content]],
+            "captured_content_truncated": len(content) > max_content,
+        }
+
+    async def delete_user(self, user_id: str) -> dict[str, int] | None:
+        """Account deletion (ticket #31): the user, their keys, and every record stamped with them. Spans take their
+        attempts, scores, labels and captured content with them. None when there is no such user. Keys already verified
+        stay usable for up to the gateway's key cache time (`auth_cache_ttl_s`)."""
+        async with self._tx() as cur:
+            await cur.execute("SELECT 1 FROM users WHERE id = %s FOR UPDATE", [user_id])
+            if not await cur.fetchone():
+                return None
+            counts: dict[str, int] = {}
+            for name, q in (
+                ("captured_content", "DELETE FROM span_content WHERE user_id = %s"),
+                ("requests", "DELETE FROM spans WHERE user_id = %s"),
+                ("runs", "DELETE FROM runs r WHERE r.user_id = %s AND NOT EXISTS (SELECT 1 FROM spans s WHERE s.run_id = r.run_id)"),
+                ("log_events", "DELETE FROM log_events WHERE user_id = %s"),
+                ("api_keys", "DELETE FROM api_keys WHERE user_id = %s"),
+                ("user", "DELETE FROM users WHERE id = %s"),
+            ):
+                await cur.execute(q, [user_id])
+                counts[name] = cur.rowcount
+            return counts
+
     async def create_user(
         self, email: str, password_hash: str, admin_invite: bool, verified: bool
     ) -> dict[str, Any] | None:

@@ -1,3 +1,4 @@
+import { setActor } from "./actor.ts";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { authConfig, COOKIE, SESSION_TTL_S, signSession, verifySession } from "./session.ts";
@@ -14,6 +15,7 @@ export async function currentUser(): Promise<User | null> {
     const user = await findActiveById(session.uid);
     // A password change or reset signs out every session issued before it.
     if (!user || session.issuedAt < Math.floor(user.passwordChangedAt / 1000)) return null;
+    setActor(user.email);
     return { id: user.id, email: user.email, role: user.role, verified: user.verified };
   } catch {
     return null;

@@ -144,6 +144,9 @@ def verify_jwt(
 
 # ---- authenticator ----------------------------------------------------------
 
+_USAGE_TTL_S = 15.0
+
+
 class Authenticator:
     def __init__(self, settings: Settings, sink: Any) -> None:
         self._s = settings
@@ -152,8 +155,10 @@ class Authenticator:
         self._env_keys = {hash_key(k): name for k, name in settings.api_key_map.items()}
         self._cache: dict[str, tuple[float, dict[str, Any] | None, float]] = {}
         self._buckets: dict[str, tuple[float, float]] = {}
+        self._bad: dict[str, list[float]] = {}  # failed authentications by client address
         self._quota: dict[str, int] = {}
         self._quota_day = ""
+        self._usage: dict[str, dict[str, Any]] = {}  # stored usage per user, refreshed every _USAGE_TTL_S
         self._touched: dict[str, float] = {}
         self._tasks: set[asyncio.Task] = set()
 
@@ -161,9 +166,43 @@ class Authenticator:
     def required(self) -> bool:
         return self._s.auth_required
 
-    async def authenticate(self, authorization: str | None) -> Principal:
+    def _guess_limited(self, ip: str | None) -> int | None:
+        """Seconds until `ip` may try again, when it has failed too often lately."""
+        limit = self._s.bad_key_limit
+        if not ip or limit <= 0:
+            return None
+        now = time.monotonic()
+        fails = [t for t in self._bad.get(ip, []) if now - t < self._s.bad_key_window_s]
+        if fails:
+            self._bad[ip] = fails
+        else:
+            self._bad.pop(ip, None)
+        if len(fails) < limit:
+            return None
+        return max(1, math.ceil(self._s.bad_key_window_s - (now - fails[0])))
+
+    def _note_bad(self, ip: str | None) -> None:
+        if not ip or self._s.bad_key_limit <= 0:
+            return
+        if len(self._bad) > 10_000:  # bounded: forget everything rather than grow without limit
+            self._bad.clear()
+        self._bad.setdefault(ip, []).append(time.monotonic())
+
+    async def authenticate(self, authorization: str | None, client_ip: str | None = None) -> Principal:
         if not self.required:
             return Principal("anonymous", None, "none")
+        wait = self._guess_limited(client_ip)
+        if wait is not None:
+            raise AuthError(429, "too_many_failed_attempts", "Too many failed authentication attempts from this address. Try again later.",
+                            headers={"Retry-After": str(wait)}, error_class="auth_rate_limited")
+        try:
+            return await self._authenticate(authorization)
+        except AuthError as e:
+            if e.status == 401:  # a bad or missing credential; not a store outage or a quota
+                self._note_bad(client_ip)
+            raise
+
+    async def _authenticate(self, authorization: str | None) -> Principal:
 
         token = ""
         if authorization and authorization.lower().startswith("bearer "):
@@ -186,7 +225,7 @@ class Authenticator:
             principal = self._env_key(token)  # keys from GATEWAY_API_KEYS may have any shape
 
         self._check_rate(principal)
-        self._check_quota(principal)
+        await self._check_quota(principal)
         return principal
 
     def _env_key(self, token: str) -> Principal:
@@ -260,25 +299,63 @@ class Authenticator:
     def _now() -> datetime:
         return datetime.now(UTC)
 
-    def _check_quota(self, p: Principal) -> None:
-        """A user's requests per UTC day across all of their keys; unowned keys count on their own. A stopgap: the
-        counts live in this process, so they reset on restart and are per instance (see the production tickets)."""
-        limit = self._s.user_daily_requests
-        if limit <= 0:
+    async def _stored_usage(self, p: Principal, now: datetime) -> dict[str, Any] | None:
+        """The user's usage from the stored request records, cached briefly. None when there is nothing to read it from
+        (no owner, no database, or the read failed with nothing cached), and the in-process count is used instead."""
+        usage_counts = getattr(self._sink, "usage_counts", None)
+        if not p.user_id or usage_counts is None:
+            return None
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        hit = self._usage.get(p.user_id)
+        mono = time.monotonic()
+        if hit and hit["day"] == day_start and mono - hit["at"] < _USAGE_TTL_S:
+            return hit
+        try:
+            rows = await usage_counts(p.user_id, day_start, now - timedelta(days=30))
+        except Exception:
+            log.debug("usage read failed", exc_info=True)
+            return hit if hit and hit["day"] == day_start else None  # stale numbers beat none
+        if len(self._usage) > 5000:
+            self._usage.clear()
+        rec = {"at": mono, "day": day_start, "admitted": 0, **rows}
+        self._usage[p.user_id] = rec
+        return rec
+
+    def _refuse(self, message: str, wait: int) -> AuthError:
+        return AuthError(429, "quota_exceeded", message, headers={"Retry-After": str(max(1, wait))}, error_class="quota_exceeded")
+
+    async def _check_quota(self, p: Principal) -> None:
+        """Per-user limits (daily requests, 30-day requests, daily tokens). Read from the stored records when there are
+        any to read, so they survive restarts and hold across instances; otherwise a per-process daily request count."""
+        s = self._s
+        if s.user_daily_requests <= 0 and s.user_monthly_requests <= 0 and s.user_daily_tokens <= 0:
             return
         now = self._now()
+        midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        to_midnight = math.ceil((midnight - now).total_seconds())
+
+        stored = await self._stored_usage(p, now)
+        if stored is not None:
+            day_req = stored["day_req"] + stored["admitted"]
+            if 0 < s.user_daily_requests <= day_req:
+                raise self._refuse(f"Daily limit of {s.user_daily_requests} requests reached. It resets at 00:00 UTC.", to_midnight)
+            if 0 < s.user_daily_tokens <= stored["day_tok"]:
+                raise self._refuse(f"Daily limit of {s.user_daily_tokens} tokens reached. It resets at 00:00 UTC.", to_midnight)
+            if 0 < s.user_monthly_requests <= stored["window_req"] + stored["admitted"]:
+                raise self._refuse(f"Limit of {s.user_monthly_requests} requests in 30 days reached. Older requests drop out of the window each day.", 3600)
+            stored["admitted"] += 1
+            return
+
+        limit = s.user_daily_requests
+        if limit <= 0:
+            return
         day = now.date().isoformat()
         if day != self._quota_day:
             self._quota_day, self._quota = day, {}
         ident = p.user_id or p.key_id or p.name
         used = self._quota.get(ident, 0)
         if used >= limit:
-            midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-            wait = max(1, math.ceil((midnight - now).total_seconds()))
-            raise AuthError(
-                429, "quota_exceeded", f"Daily limit of {limit} requests reached. It resets at 00:00 UTC.",
-                headers={"Retry-After": str(wait)}, error_class="quota_exceeded",
-            )
+            raise self._refuse(f"Daily limit of {limit} requests reached. It resets at 00:00 UTC.", to_midnight)
         self._quota[ident] = used + 1
 
     # -- rate limiting (token bucket, per instance)

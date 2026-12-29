@@ -10,10 +10,14 @@ export const dynamic = "force-dynamic";
 const MESSAGES: Record<string, string> = {
   invalid: "Wrong email or password, or the account is temporarily locked.",
   unavailable: "The gateway is unreachable. Try again in a moment.",
+  limited: "Too many attempts from this address. Try again in ten minutes.",
   unconfigured: "Dashboard login is not configured on this deployment.",
 };
 
-const NOTICES: Record<string, string> = { reset: "Password changed. Sign in with the new one." };
+const NOTICES: Record<string, string> = {
+  reset: "Password changed. Sign in with the new one.",
+  "account-deleted": "Your account and its data were deleted.",
+};
 
 export default async function Login({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;

@@ -22,6 +22,7 @@ from .control_plane import reports
 from .dashboard_store import SEVERITIES, DashboardStore
 from .policy import Policy
 from .policy_registry import PolicyRegistry, diff_policies, fingerprint
+from .ratelimit import SlidingWindow
 
 log = logging.getLogger("gateway.dashboard")
 
@@ -142,6 +143,11 @@ class LabelBody(_Body):
     note: str | None = Field(default=None, max_length=500)
 
 
+class LimitHit(_Body):
+    action: Literal["signup", "login", "forgot"]
+    ip: str = Field(min_length=1, max_length=64)
+
+
 class Adopt(_Body):
     by: str | None = Field(default=None, max_length=80)
 
@@ -178,6 +184,18 @@ def build_router(settings: Settings) -> APIRouter:
         return PolicyRegistry(_sink(request))
 
     router = APIRouter(prefix="/dashboard/v1", tags=["dashboard"])
+    limiters = {
+        "signup": SlidingWindow(settings.signup_per_hour, 3600.0),
+        "login": SlidingWindow(settings.login_per_10min, 600.0),
+        "forgot": SlidingWindow(settings.forgot_per_hour, 3600.0),
+    }
+
+    @router.post("/limits/hit")
+    async def limits_hit(body: LimitHit, request: Request):
+        """Count one attempt from a client address on a public form. Needs the token, not the database."""
+        _check_token(request)
+        allowed, wait = limiters[body.action].hit(body.ip)
+        return ok({"allowed": allowed, "retryAfter": wait})
 
     def ok(data: Any, status: int = 200) -> JSONResponse:
         return JSONResponse(data, status_code=status, headers={"cache-control": "no-store"})
@@ -213,6 +231,29 @@ def build_router(settings: Settings) -> APIRouter:
         if not await store.set_eval_sampling(user_id, body.enabled):
             raise _error(404, "no such active user")
         return ok({"evalSampling": body.enabled})
+
+    @router.get("/users/{user_id}/usage")
+    async def user_usage(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
+        used = await store.user_usage(user_id)
+        return ok({
+            "dailyRequests": {"used": used["day_req"], "limit": settings.user_daily_requests},
+            "dailyTokens": {"used": used["day_tok"], "limit": settings.user_daily_tokens},
+            "requests30d": {"used": used["window_req"], "limit": settings.user_monthly_requests},
+        })
+
+    @router.get("/users/{user_id}/export")
+    async def export_user(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
+        data = await store.export_user(user_id)
+        if data is None:
+            raise _error(404, "no such user")
+        return ok(data)
+
+    @router.delete("/users/{user_id}")
+    async def delete_user(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
+        counts = await store.delete_user(user_id)
+        if counts is None:
+            raise _error(404, "no such user")
+        return ok({"deleted": counts})
 
     @router.post("/users/{user_id}/login-failure")
     async def login_failure(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):

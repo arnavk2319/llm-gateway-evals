@@ -22,6 +22,21 @@ export async function setEvalSampling(userId: string, enabled: boolean): Promise
   return r.ok;
 }
 
+export type Usage = { dailyRequests: Meter; dailyTokens: Meter; requests30d: Meter };
+export type Meter = { used: number; limit: number }; // limit 0 means no limit
+
+/** Requests and tokens used against the account's limits. */
+export const userUsage = (userId: string) => gw<Usage>(`/users/${enc(userId)}/usage`);
+
+/** Everything the gateway holds about an account, for the person it belongs to. */
+export const exportUser = (userId: string) => gw<Record<string, unknown>>(`/users/${enc(userId)}/export`);
+
+/** Delete the account and every record stamped with it. False when it is already gone. */
+export async function deleteUser(userId: string): Promise<boolean> {
+  const r = await gwOrStatus<unknown>(`/users/${enc(userId)}`, { method: "DELETE" }, [404]);
+  return r.ok;
+}
+
 /** null when the email is already registered. `adminInvite` only reports the invite code; the gateway decides the role. */
 export async function createUser(email: string, passwordHash: string, adminInvite: boolean, verified = false): Promise<User | null> {
   const r = await gwOrStatus<User>("/users", { method: "POST", body: { email, passwordHash, adminInvite, verified } }, [409]);
