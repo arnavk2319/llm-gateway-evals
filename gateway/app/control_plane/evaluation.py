@@ -14,7 +14,7 @@ from ..policy import ModelSpec
 from .analysis import audit_decision, cost_regret, golden_quality
 from .golden import GoldenItem, load_dataset
 from .golden import check as golden_check
-from .graph import CPContext, CPState, Node
+from .graph import CPContext, CPState, Node, stratify
 from .internal import InternalClient
 from .judge import RUBRIC_VERSION, judge_messages, normalize, parse_verdict, pick_judge
 from .stats import spearman, weighted_kappa
@@ -69,7 +69,7 @@ def make_eval_nodes(ctx: CPContext) -> list[tuple[str, Node]]:
 
     async def quality_eval(state: CPState) -> dict[str, Any]:
         policy = await ex["policy_store"].get()
-        spans = [s for s in state.get("spans", []) if s["has_content"] and s["status"] == "ok"]
+        spans = stratify([s for s in state.get("spans", []) if s["has_content"] and s["status"] == "ok"])
         stats = {"validator_scored": 0, "judge_scored": 0, "judge_failed": 0, "judge_skipped": 0}
         if not spans:
             return {"stats": {**state.get("stats", {}), "quality": stats}}
