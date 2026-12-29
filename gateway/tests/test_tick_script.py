@@ -35,3 +35,12 @@ def test_missing_configuration_is_a_usage_error(monkeypatch):
         tick.call("GET", "/x")
     except SystemExit as e:
         assert e.code == 2
+
+
+def test_only_http_addresses_are_accepted(monkeypatch):
+    monkeypatch.setenv("GATEWAY_URL", "file:///etc/passwd")
+    monkeypatch.setenv("GATEWAY_CONTROL_PLANE_TOKEN", "x" * 32)
+    try:
+        tick.call("GET", "/x")
+    except SystemExit as e:
+        assert e.code == 2

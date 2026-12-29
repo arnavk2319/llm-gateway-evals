@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 
@@ -24,9 +25,13 @@ def call(method: str, path: str) -> tuple[int, dict]:
     if not base or len(token) < 32:
         print("GATEWAY_URL and a 32+ character GATEWAY_CONTROL_PLANE_TOKEN are required", file=sys.stderr)
         raise SystemExit(2)
+    if urllib.parse.urlparse(base).scheme not in ("http", "https"):  # never file:// or another scheme
+        print("GATEWAY_URL must start with http:// or https://", file=sys.stderr)
+        raise SystemExit(2)
     req = urllib.request.Request(base + path, method=method, headers={"authorization": f"Bearer {token}"}, data=b"" if method == "POST" else None)
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        # The scheme is checked above and the address is operator configuration, not user input.
+        with urllib.request.urlopen(req, timeout=60) as r:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
