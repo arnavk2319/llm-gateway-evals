@@ -57,5 +57,5 @@ async def test_the_decision_is_off_when_it_cannot_help_and_asks_for_a_live_run_w
 
 def test_the_natural_set_covers_every_task_type_and_the_profile_is_deterministic():
     items = load_natural()
-    assert len(items) == 48 and {i.task_type for i in items} == {"classification", "extraction", "summarization", "code", "chat", "agent_tool"}
+    assert len(items) == 76 and {i.task_type for i in items} == {"classification", "extraction", "summarization", "code", "chat", "agent_tool"}
     assert rules_profile(items[0]) == rules_profile(items[0])

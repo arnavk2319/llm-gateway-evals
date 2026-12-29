@@ -11,11 +11,24 @@ KNOWN_TASKS = frozenset(
 )
 COMPLEXITY = ("low", "medium", "high")
 
+# Code cues. The first group is code itself (fences, keywords, error text, file names, operators); the second names
+# a language or tool in a context that is not everyday English ("react component", not "react to"; "rust error", not
+# "rust"). Words that also have an ordinary meaning ("bug", "function", "implement") are only counted next to a
+# technical neighbour, so plain chat that borrows them is not pushed to the code tier (ticket #114).
 _CODE_RE = re.compile(
-    r"```|\bdef \w+\(|\bfunction\b|\bclass \w+|\bimport \w+|traceback|stack trace|refactor|"
-    r"\bimplement\b|unit test|\bbug\b",
+    r"```|\bdef \w+\(|\bclass \w+|\bimport \w+|traceback|stack trace|refactor|unit test|"
+    r"\b\w+(?:error|exception)\b|\berr[a-z_]*!|\b\w+\.(?:py|js|jsx|ts|tsx|rs|go|java|rb|sql|json|yml|yaml|toml|css|html|sh)\b|"
+    r"\bline \d+\b|=>|\(\)\s*[{;]|[\w\]\)]\[[\w+\-]+\]|\bselect\b.{1,120}?\bfrom\b|"
+    r"\b(?:python|javascript|typescript|golang|kotlin|swift|c\+\+|postgres|postgresql|mysql|sqlite|sql|regex|"
+    r"pandas|numpy|pytest|mypy|graphql|dockerfile|docker|kubernetes|git|npm|bash|css|html|json|api endpoint|"
+    r"async/await|usestate|react (?:component|hook)|rust (?:error|borrow|crate|compiler))\b|"
+    r"\b(?:function|method|script|query|loop|class|snippet|code|compiler|regex) (?:that|to|which)\b.{0,80}?\b(?:return|parse|print|convert|sort|read|write|delete|check|compute|call)|"
+    r"\b(?:write|fix|debug|rewrite|optimi[sz]e|refactor|implement|add type hints to|convert) (?:a |an |the |this |my )?(?:\w+ )?"
+    r"(?:function|method|script|query|loop|class|snippet|code|test|one-liner|component|program|module|bug)\b|"
+    r"\b(?:this|my|the) (?:code|function|query|script|loop|regex|bug|build)\b.{0,80}?\b(?:fail|throw|crash|break|slow|error|wrong|work|faster|efficient)",
     re.I,
 )
+_SCAN_CHARS = 4000  # cue regexes read the first and last 4000 characters of the last user message (instructions sit at either end)
 _DEFAULT_OUTPUT = {
     "classification": 16,
     "extraction": 200,
@@ -74,6 +87,10 @@ def _bump(level: str, by: int = 1) -> str:
     return COMPLEXITY[max(i, 0)]
 
 
+def _scan_window(text: str) -> str:
+    return text if len(text) <= 2 * _SCAN_CHARS else text[:_SCAN_CHARS] + "\n" + text[-_SCAN_CHARS:]
+
+
 def build_profile(
     req: ChatRequest,
     *,
@@ -84,7 +101,7 @@ def build_profile(
     needs_tools = bool(req.tools)
     rf_type = (req.response_format or {}).get("type")
     needs_json = rf_type in ("json_object", "json_schema")
-    text = last_user_text(req).lower()
+    text = _scan_window(last_user_text(req).lower())
     ctx = estimate_tokens(req)
 
     if task_hint and task_hint in KNOWN_TASKS:
