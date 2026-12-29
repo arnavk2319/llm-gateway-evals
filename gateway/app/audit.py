@@ -31,6 +31,7 @@ ROUTES: list[tuple[str, re.Pattern[str], str]] = [
         ("PATCH", rf"/policies/(?P<version>{_ID})", "policy.edit_meta"),
         ("POST", rf"/policies/(?P<version>{_ID})/activate", "policy.activate"),
         ("DELETE", rf"/policies/(?P<version>{_ID})", "policy.delete"),
+        ("PUT", r"/flags", "flags.update"),
         ("POST", r"/evaluation/run", "evaluation.run"),
         ("POST", r"/evaluation/labels", "evaluation.label"),
         ("POST", rf"/evaluation/proposals/(?P<version>{_ID})/(?P<decision>{_ID})", "proposal.decide"),

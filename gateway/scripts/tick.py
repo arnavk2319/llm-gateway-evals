@@ -4,7 +4,7 @@
     GATEWAY_URL=...  GATEWAY_CONTROL_PLANE_TOKEN=...                               python scripts/tick.py check
 
 `tick` starts a run and exits 0 when the gateway accepted it (or a run is already in progress).
-`check` exits 1 when the control plane is stale (no completed run within the gateway's GATEWAY_CP_STALE_AFTER_H, default 2 hours)
+`check` exits 0 while the plane is paused by its runtime flag, and 1 when the control plane is stale (no completed run within the gateway's GATEWAY_CP_STALE_AFTER_H, default 2 hours)
 or the newest run failed, so a second cron job running it turns a silent stall into a failed job that notifies you.
 Standard library only: it runs on a bare Python image.
 """
@@ -55,6 +55,9 @@ def main(argv: list[str]) -> int:
             print("status request failed", code, body)
             return 1
         runs = body.get("runs") or []
+        if body.get("paused"):  # a person switched it off on purpose; staleness is expected until they switch it on
+            print("paused by a runtime flag; not checking staleness")
+            return 0
         if body.get("stale"):
             print(f"STALE: last completed run {body.get('last_success_at')}, expected within {body.get('stale_after_h')}h")
             return 1

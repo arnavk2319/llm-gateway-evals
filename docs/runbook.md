@@ -11,6 +11,15 @@ What to do when something needs doing or goes wrong. No secrets belong in this f
   reaching a provider); (3) to lock the dashboard out, change `DASHBOARD_SESSION_SECRET` on Vercel (every session ends).
 - After an incident, read the audit trail: Logs page, source `dashboard`, kind `admin_action`.
 
+## Switch something off without a deploy (kill switches)
+
+**Admin > Kill switches** (or `PUT /dashboard/v1/flags`) turns off a provider, a model or the canary, or pauses the control plane.
+It takes effect on every instance within `GATEWAY_FLAGS_TTL_S` seconds (default 5), is recorded in the audit log with the reason
+you type, and nothing is published or edited: switch it back on the same page. A provider that misbehaves: turn it off, requests
+move to the next best model. A bad replies incident from a policy proposal: turn the canary off first, then roll the version back.
+To force a stored policy version, activate it on Policy versions. While the control plane is paused a run in progress finishes,
+no new one starts, and the staleness check does not alarm.
+
 ## Disable a user
 
 Dashboard, Admin, Users, Disable. Their keys stop working within 60 s. Admins cannot be disabled or deleted from the

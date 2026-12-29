@@ -32,6 +32,7 @@ from .control_plane.runtime import ControlPlane
 from .control_plane.store import ControlPlaneStore
 from .dashboard_api import build_router as build_dashboard_router
 from .events import build_log_events, build_span_event
+from .flags import FlagStore
 from .graph.build import build_graph
 from .graph.nodes import Deps
 from .idempotency import IdempotencyCache, namespace
@@ -223,6 +224,9 @@ def create_app(
         sink_ = sink or await make_sink(settings)
         policy_store = PolicyStore(settings.policy_path, settings.policy_ttl_s, sink_)
         await policy_store.startup()
+        pool = getattr(sink_, "pool", None)
+        cp_store = ControlPlaneStore(pool) if pool is not None else None
+        flags = FlagStore(cp_store, settings.flags_ttl_s)  # kill switches live next to the control plane's state
         deps = Deps(
             settings=settings,
             policy_store=policy_store,
@@ -233,18 +237,18 @@ def create_app(
             load=LoadTracker(settings.max_inflight),
             retry_budget=RetryBudget(),
             rng=random.Random(settings.balance_seed) if settings.balance_seed is not None else None,  # noqa: S311
+            flags=flags,
         )
         app.state.rt = Runtime(
             settings=settings, sink=sink_, policy_store=policy_store, graph=build_graph(deps), deps=deps,
             idem=IdempotencyCache(settings.idempotency_ttl_s, settings.idempotency_max_entries),
         )
-        pool = getattr(sink_, "pool", None)
-        if settings.control_plane_enabled and pool is not None:
+        if settings.control_plane_enabled and cp_store is not None:
             ctx = CPContext(
-                store=ControlPlaneStore(pool), max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
+                store=cp_store, max_spans=settings.cp_max_spans, settle_s=settings.cp_settle_s,
                 budget_s=settings.cp_tick_budget_s, stale_after_h=settings.cp_stale_after_h, retention_days=settings.retention_days,
                 extras={"settings": settings, "policy_store": policy_store, "sink": sink_, "client": InternalClient(deps.registry, sink_),
-                        "golden_calls_per_tick": settings.cp_golden_calls_per_tick},
+                        "golden_calls_per_tick": settings.cp_golden_calls_per_tick, "flags": flags},
             )
             ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])

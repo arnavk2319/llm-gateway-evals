@@ -25,7 +25,7 @@ LEASE_SLACK_S = 60.0
 @dataclass
 class TickResult:
     run_id: int | None
-    status: str  # started | completed | partial | failed | busy
+    status: str  # started | completed | partial | failed | busy | paused
 
 
 class ControlPlane:
@@ -39,7 +39,14 @@ class ControlPlane:
     def store(self) -> ControlPlaneStore:
         return self.ctx.store
 
+    async def paused(self) -> bool:
+        """The pause kill switch (ticket #78). A run already in progress finishes; no new one starts."""
+        flags = self.ctx.extras.get("flags")
+        return bool(flags is not None and (await flags.current()).control_plane_paused)
+
     async def start(self, trigger: str = "cron") -> TickResult:
+        if await self.paused():
+            return TickResult(None, "paused")
         await self.store.fail_stale_runs(2 * self.ctx.budget_s + LEASE_SLACK_S)
         if not await self.store.acquire_lease(self.holder, self.ctx.budget_s + LEASE_SLACK_S):
             return TickResult(None, "busy")
@@ -91,7 +98,7 @@ class ControlPlane:
         last_ok = max((r["finished_at"] for r in done), default=None)
         age_h = (datetime.now(UTC) - last_ok).total_seconds() / 3600 if last_ok else None
         stale = age_h is None or age_h > self.ctx.stale_after_h  # never completed counts as stale
-        return {"running": holder is not None, "watermark": wm_at.isoformat(),
+        return {"running": holder is not None, "paused": await self.paused(), "watermark": wm_at.isoformat(),
                 "last_success_at": last_ok.isoformat() if last_ok else None, "stale": stale,
                 "stale_after_h": self.ctx.stale_after_h, "runs": [
             {**r, "started_at": r["started_at"].isoformat(),
