@@ -214,6 +214,20 @@ def build_router(settings: Settings) -> APIRouter:
             raise _error(404, "no such active user")
         return ok({"evalSampling": body.enabled})
 
+    @router.get("/users/{user_id}/export")
+    async def export_user(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
+        data = await store.export_user(user_id)
+        if data is None:
+            raise _error(404, "no such user")
+        return ok(data)
+
+    @router.delete("/users/{user_id}")
+    async def delete_user(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
+        counts = await store.delete_user(user_id)
+        if counts is None:
+            raise _error(404, "no such user")
+        return ok({"deleted": counts})
+
     @router.post("/users/{user_id}/login-failure")
     async def login_failure(user_id: Annotated[str, Field(pattern=USER_ID)], store: DashboardStore = Depends(authorize)):
         await store.record_failure(user_id)

@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     control_plane_token: str | None = None
     cp_tick_budget_s: float = 240.0  # wall-clock budget of one tick; it stops at a node boundary when spent
     cp_max_spans: int = 500  # spans read per tick
+    # How long request metadata is kept (spans with their scores and captured content, runs, log events). The control
+    # plane's tick deletes older rows in batches; spans a person has labelled are kept. 0 keeps everything.
+    retention_days: int = Field(default=30, ge=0)
     cp_stale_after_h: float = Field(default=2.0, gt=0)  # a control plane with no completed run for this long is reported stale
     cp_settle_s: float = 5.0  # newest seconds left alone so in-flight event writes are not skipped
     # Kill switch: ignore any canary policy and serve everyone the active one (GATEWAY_DISABLE_CANARY=1).

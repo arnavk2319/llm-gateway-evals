@@ -13,7 +13,10 @@ const MESSAGES: Record<string, string> = {
   unconfigured: "Dashboard login is not configured on this deployment.",
 };
 
-const NOTICES: Record<string, string> = { reset: "Password changed. Sign in with the new one." };
+const NOTICES: Record<string, string> = {
+  reset: "Password changed. Sign in with the new one.",
+  "account-deleted": "Your account and its data were deleted.",
+};
 
 export default async function Login({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;

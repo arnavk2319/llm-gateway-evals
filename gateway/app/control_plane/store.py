@@ -159,6 +159,36 @@ class ControlPlaneStore:
     async def purge_expired_content(self) -> int:
         return await self._exec("DELETE FROM span_content WHERE expires_at <= now()")
 
+    async def prune_old(self, days: int, *, batch: int = 5000, max_batches: int = 10) -> dict[str, int]:
+        """Retention (ticket #31): delete what is older than `days`, in batches so one tick never holds a long lock.
+        Spans carry their attempts, scores and captured content with them (ON DELETE CASCADE). A span a person gave a
+        label to is kept: those labels calibrate the judges. Runs go once they have no spans. 0 keeps everything."""
+        out = {"spans": 0, "runs": 0, "log_events": 0, "auth_tokens": 0}
+        if days <= 0:
+            return out
+        for _ in range(max_batches):
+            n = await self._exec(
+                """DELETE FROM spans WHERE span_id IN (
+                       SELECT s.span_id FROM spans s
+                       WHERE s.created_at < now() - make_interval(days => %s)
+                         AND NOT EXISTS (SELECT 1 FROM human_labels h WHERE h.span_id = s.span_id)
+                       LIMIT %s)""", (days, batch))
+            out["spans"] += n
+            if n < batch:
+                break
+        out["runs"] = await self._exec(
+            """DELETE FROM runs r WHERE r.last_span_at < now() - make_interval(days => %s)
+                 AND NOT EXISTS (SELECT 1 FROM spans s WHERE s.run_id = r.run_id)""", (days,))
+        for _ in range(max_batches):
+            n = await self._exec(
+                "DELETE FROM log_events WHERE id IN (SELECT id FROM log_events WHERE ts < now() - make_interval(days => %s) LIMIT %s)",
+                (days, batch))
+            out["log_events"] += n
+            if n < batch:
+                break
+        out["auth_tokens"] = await self._exec("DELETE FROM auth_tokens WHERE expires_at < now() - interval '7 days'")
+        return out
+
     # ---- scores -------------------------------------------------------------------------------------
 
     async def write_scores(self, scores: list[dict[str, Any]]) -> int:
