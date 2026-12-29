@@ -11,12 +11,11 @@ Standard library only: it runs on a bare Python image.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
 
 
 def call(method: str, path: str) -> tuple[int, dict]:
@@ -25,20 +24,23 @@ def call(method: str, path: str) -> tuple[int, dict]:
     if not base or len(token) < 32:
         print("GATEWAY_URL and a 32+ character GATEWAY_CONTROL_PLANE_TOKEN are required", file=sys.stderr)
         raise SystemExit(2)
-    if urllib.parse.urlparse(base).scheme not in ("http", "https"):  # never file:// or another scheme
+    url = urllib.parse.urlparse(base)
+    if url.scheme not in ("http", "https") or not url.hostname:
         print("GATEWAY_URL must start with http:// or https://", file=sys.stderr)
         raise SystemExit(2)
-    req = urllib.request.Request(base + path, method=method, headers={"authorization": f"Bearer {token}"}, data=b"" if method == "POST" else None)
+    conn_cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    conn = conn_cls(url.hostname, url.port, timeout=60)
     try:
-        # The scheme is checked above and the address is operator configuration, not user input.
-        with urllib.request.urlopen(req, timeout=60) as r:  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected
-            return r.status, json.loads(r.read() or b"{}")
-    except urllib.error.HTTPError as e:
+        conn.request(method, url.path.rstrip("/") + path, headers={"authorization": f"Bearer {token}"})
+        resp = conn.getresponse()
+        raw = resp.read()
         try:
-            body = json.loads(e.read() or b"{}")
+            body = json.loads(raw or b"{}")
         except ValueError:
             body = {}
-        return e.code, body
+        return resp.status, body
+    finally:
+        conn.close()
 
 
 def main(argv: list[str]) -> int:
