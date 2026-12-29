@@ -35,10 +35,12 @@ from .idempotency import IdempotencyCache, namespace
 from .lineage import Lineage
 from .load import LoadTracker, RetryBudget
 from .policy import PolicyStore
+from .probes import run_probes
 from .providers.health import ProviderHealth
 from .providers.registry import ProviderRegistry
 from .schemas import ChatRequest
 from .sinks import EventSink, MemorySink, make_sink
+from .stream_guard import guard_for
 
 log = logging.getLogger("gateway")
 
@@ -219,7 +221,11 @@ def create_app(
             )
             ctx.extras["loop"] = PolicyLoop(ctx.store, sink_, policy_store, client=ctx.extras["client"])
             app.state.rt.control_plane = ControlPlane(ctx, [*make_eval_nodes(ctx), *make_loop_nodes(ctx)])
+        probe_task = asyncio.create_task(run_probes(deps)) if settings.health_probes != "off" else None
         yield
+        if probe_task is not None:
+            probe_task.cancel()
+            await asyncio.gather(probe_task, return_exceptions=True)
         await client.aclose()
         await sink_.close()
 
@@ -240,7 +246,7 @@ def create_app(
     async def healthz(request: Request):
         rt: Runtime = request.app.state.rt
         policy = await rt.policy_store.get()
-        return {"ok": True, "sink": type(rt.sink).__name__, "policy_version": policy.version}
+        return {"ok": True, "sink": type(rt.sink).__name__, "policy_version": policy.version, "circuits": rt.deps.health.snapshot()}
 
     @app.get("/v1/models")
     async def models(request: Request):
@@ -351,17 +357,28 @@ def create_app(
                 log.exception("closing provider stream failed")
             finally:
                 release()
+            if guard is not None:
+                if guard.notes:
+                    final_state["safety_notes"] = [*final_state.get("safety_notes", []), *guard.notes]
+                if guard.abort_class and outcome["status"] == "ok":
+                    outcome.update(status="stream_error", error_class=guard.abort_class)
             await _emit(
                 rt, final_state, graph_ms=graph_ms, usage=handle.usage,
                 completion_chars=handle.completion_chars,
                 status=outcome["status"], error_class=outcome["error_class"],
             )
 
+        guard = guard_for(final_state["policy"].safety, final_state["request"])
+
+        async def upstream():
+            yield handle.first
+            async for chunk in handle.iterator:
+                handle.observe(chunk)
+                yield chunk
+
         async def body_iter():
             try:
-                yield handle.first
-                async for chunk in handle.iterator:
-                    handle.observe(chunk)
+                async for chunk in (guard.wrap(upstream()) if guard else upstream()):
                     yield chunk
             except asyncio.CancelledError:
                 outcome.update(status="stream_error", error_class="client_disconnect")
