@@ -102,6 +102,16 @@ export type ReplaySummary = {
   retention_ci: number[] | null;
   insufficient: string[];
 };
+export type ShadowCalls = {
+  sampled: number;
+  scored: number;
+  skipped: number;
+  candidates: number;
+  delta: number | null;
+  delta_ci: number[] | null;
+  model_based_delta: number | null;
+  agrees: boolean | null;
+};
 export type Proposal = {
   version: number | null;
   status: string;
@@ -111,6 +121,7 @@ export type Proposal = {
   changes: Change[];
   gates: Gate[];
   replay: ReplaySummary;
+  shadow_calls?: ShadowCalls | null;
 };
 export type Rollout = { version: number; baseline_version: number | null; stage: string; share: number; step: number; stage_started: string; started: string };
 export type PolicyEvent = { at: string; version: number | null; event: string; detail: string; by: string };

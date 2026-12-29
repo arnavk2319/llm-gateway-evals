@@ -20,6 +20,7 @@ from .graph import CPContext, CPState, Node
 from .optimizer import propose
 from .replay import heldout_cells, replay
 from .rollout import Decision, Evidence, compare_mix, decide
+from .shadowcalls import ShadowCallReport, run_shadow_calls
 from .store import ControlPlaneStore
 
 log = logging.getLogger("gateway.control_plane")
@@ -32,7 +33,8 @@ def _now() -> datetime:
 
 
 class PolicyLoop:
-    def __init__(self, store: ControlPlaneStore, sink: Any, policy_store: PolicyStore, clock: Any = _now) -> None:
+    def __init__(self, store: ControlPlaneStore, sink: Any, policy_store: PolicyStore, clock: Any = _now, client: Any = None) -> None:
+        self.client = client  # InternalClient for shadow calls; None turns that estimator off
         self.store = store
         self.sink = sink
         self.policy_store = policy_store
@@ -86,11 +88,13 @@ class PolicyLoop:
 
         traffic = await self.store.replay_traffic(days=cfg.lookback_days, limit=cfg.max_replay_requests)
         res = replay(policy, prop.policy, traffic, held)
-        status, gates = evaluate(prop, res, cfg)
+        shadow = await self._shadow_calls(policy, prop.policy, held, cfg)
+        status, gates = evaluate(prop, res, cfg, shadow)
         item: dict[str, Any] = {
             "fingerprint": fp, "base_version": policy.version, "at": now.isoformat(), "status": status, "version": None,
             "pending": False, "changes": [c.to_dict() for c in prop.changes], "gates": [g.to_dict() for g in gates],
             "replay": res.to_dict(),
+            "shadow_calls": shadow.to_dict() if shadow is not None else None,
         }
         if status == "ready":
             notes = (f"Proposed by the control plane: {len(prop.changes)} changes; replay saves "
@@ -98,13 +102,24 @@ class PolicyLoop:
             version = await self.sink.save_policy(
                 prop.policy.model_dump(mode="json"), status="draft", created_by="control_plane",
                 parent_version=policy.version, meta=publish_meta(prop.policy, "control_plane", notes, {}))
-            await self.registry.patch_summary(version, {"proposal": {k: item[k] for k in ("changes", "gates", "replay")},
+            await self.registry.patch_summary(version, {"proposal": {k: item[k] for k in ("changes", "gates", "replay", "shadow_calls")},
                                                         "state": "awaiting_approval"})
             item.update(version=version, pending=True)
             await self.event(version, "proposed", notes)
             await self._alert("info", f"policy version {version} is ready for approval", version)
         await self.store.set_state("proposals", {"items": [item, *proposals][:MAX_PROPOSALS]})
         return {"result": status, "version": item["version"], "changes": len(prop.changes)}
+
+    async def _shadow_calls(self, base: Policy, cand: Policy, held: Any, cfg: Any) -> ShadowCallReport | None:
+        if self.client is None or cfg.shadow_calls_per_proposal <= 0:
+            return None
+        try:
+            return await run_shadow_calls(store=self.store, client=self.client, baseline=base, candidate=cand, heldout=held,
+                                          budget=cfg.shadow_calls_per_proposal, run_id=f"cp-shadow-{self._clock().strftime('%Y%m%d%H%M')}",
+                                          lookback_days=cfg.lookback_days)
+        except Exception:  # an estimator failing must never block or silently pass a proposal
+            log.exception("shadow calls failed; continuing without them")
+            return None
 
     async def _close_proposal(self, version: int, status: str) -> None:
         state = await self.store.get_state("proposals") or {"items": []}

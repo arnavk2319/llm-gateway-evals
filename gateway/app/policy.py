@@ -174,6 +174,9 @@ class RolloutConfig(BaseModel):
     min_retention: float = Field(default=0.97, ge=0.0, le=1.0)  # candidate quality / baseline quality, point estimate
     max_task_regression: float = Field(default=0.05, ge=0.0)  # no task may lose more than this much quality
     max_changed_share: float = Field(default=0.6, ge=0.0, le=1.0)  # share of requests routed differently
+    # Shadow calls (ADR 0005, estimator 3): real calls on a sample of changed decisions with captured content
+    shadow_calls_per_proposal: int = Field(default=12, ge=0, le=100)  # 0 turns the estimator off
+    shadow_calls_min: int = Field(default=8, ge=1)  # scored calls needed before the result counts as a gate
     # Stages
     shadow_min_requests: int = Field(default=100, ge=1)
     shadow_min_hours: float = Field(default=1.0, ge=0.0)
