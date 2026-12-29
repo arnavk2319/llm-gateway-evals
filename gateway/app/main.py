@@ -20,6 +20,7 @@ from starlette.background import BackgroundTask
 from starlette.middleware.cors import CORSMiddleware
 
 from . import capture, observability
+from .audit import AuditMiddleware
 from .auth import Authenticator, AuthError
 from .config import ENV_FILES, Settings
 from .control_plane.api import build_router as build_control_plane_router
@@ -261,6 +262,7 @@ def create_app(
             allow_headers=["authorization", "content-type", "idempotency-key"], max_age=600)
     if settings.dashboard_api_enabled:  # off unless a 32+ character token is configured (ADR 0001)
         app.include_router(build_dashboard_router(settings))
+        app.add_middleware(AuditMiddleware)
 
     if settings.control_plane_enabled:  # off unless a 32+ character token is configured (ADR 0002)
         app.include_router(build_control_plane_router(settings))

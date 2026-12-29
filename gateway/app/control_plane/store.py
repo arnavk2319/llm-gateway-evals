@@ -162,7 +162,7 @@ class ControlPlaneStore:
     async def prune_old(self, days: int, *, batch: int = 5000, max_batches: int = 10) -> dict[str, int]:
         """Retention (ticket #31): delete what is older than `days`, in batches so one tick never holds a long lock.
         Spans carry their attempts, scores and captured content with them (ON DELETE CASCADE). A span a person gave a
-        label to is kept: those labels calibrate the judges. Runs go once they have no spans. 0 keeps everything."""
+        label to is kept: those labels calibrate the judges. Audit records (kind admin_action) are never pruned. Runs go once they have no spans. 0 keeps everything."""
         out = {"spans": 0, "runs": 0, "log_events": 0, "auth_tokens": 0}
         if days <= 0:
             return out
@@ -181,7 +181,8 @@ class ControlPlaneStore:
                  AND NOT EXISTS (SELECT 1 FROM spans s WHERE s.run_id = r.run_id)""", (days,))
         for _ in range(max_batches):
             n = await self._exec(
-                "DELETE FROM log_events WHERE id IN (SELECT id FROM log_events WHERE ts < now() - make_interval(days => %s) LIMIT %s)",
+                "DELETE FROM log_events WHERE id IN (SELECT id FROM log_events WHERE ts < now() - make_interval(days => %s) "
+                "AND kind <> 'admin_action' LIMIT %s)",
                 (days, batch))
             out["log_events"] += n
             if n < batch:
