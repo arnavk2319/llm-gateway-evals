@@ -50,7 +50,7 @@ async def test_bodies_that_cannot_be_forwarded_or_echoed_are_422_not_500(gw):
     # or of the validation error that echoes the input. All must be a clean 422.
     c, _ = gw
     msgs = b'"messages": [{"role": "user", "content": "hi"}]'
-    deep = b"[" * 5000 + b"]" * 5000
+    deep = b"[" * 500 + b"]" * 500  # over our limit, under every parser's own
     bad_bodies = [b"{" + msgs + b", " + field + b"}" for field in (
         b'"max_tokens": 1e309', b'"max_tokens": -1e309', b'"temperature": NaN', b'"temperature": Infinity',
         b'"seed": NaN', b'"max_tokens": "\\ud800"', b'"\\ud800": 1', b'"metadata": ' + deep,
@@ -61,6 +61,11 @@ async def test_bodies_that_cannot_be_forwarded_or_echoed_are_422_not_500(gw):
         r = await c.post("/v1/chat/completions", content=bad, headers={"content-type": "application/json"})
         assert r.status_code == 422, (bad[:80], r.status_code)
         assert r.json()["detail"], bad[:80]
+
+    # Far deeper, Python 3.11's JSON parser gives up first (400) while newer ones parse it (422). Never a 500.
+    extreme = b'{"messages": ' + b"[" * 5000 + b"]" * 5000 + b"}"
+    r = await c.post("/v1/chat/completions", content=extreme, headers={"content-type": "application/json"})
+    assert r.status_code in (400, 422), r.status_code
 
     ok = b'{"messages": [{"role": "user", "content": "\\ud83d\\ude00"}], "temperature": 0.5}'  # a surrogate pair is fine
     r = await c.post("/v1/chat/completions", content=ok, headers={"content-type": "application/json"})
