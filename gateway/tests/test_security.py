@@ -45,6 +45,17 @@ async def test_malformed_json_and_wrong_shapes_are_client_errors_not_crashes(gw)
         assert r.status_code in (400, 422), bad
 
 
+async def test_non_finite_number_in_body_is_422_not_500(gw):
+    # A client that sends 1e309 (parses to inf) or NaN in a numeric field must get a clean validation error,
+    # not a 500: the validation-error response would otherwise fail to serialize the non-finite input.
+    c, _ = gw
+    for bad in (b'{"messages": [{"role": "user", "content": "hi"}], "max_tokens": 1e309}',
+                b'{"messages": [{"role": "user", "content": "hi"}], "max_tokens": -1e309}'):
+        r = await c.post("/v1/chat/completions", content=bad, headers={"content-type": "application/json"})
+        assert r.status_code in (400, 422), (bad, r.status_code)
+        assert r.json()  # body is valid JSON, i.e. it serialized without raising
+
+
 # ---- authentication hardening -----------------------------------------------------
 
 async def test_authenticated_gateway_does_not_expose_debug_endpoints_or_mock_control():

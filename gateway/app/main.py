@@ -6,6 +6,7 @@ import functools
 import hmac
 import json
 import logging
+import math
 import random
 import time
 from contextlib import asynccontextmanager
@@ -15,6 +16,8 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.middleware.cors import CORSMiddleware
@@ -328,6 +331,22 @@ def create_app(
         redoc_url="/redoc" if settings.docs_on else None,
         openapi_url="/openapi.json" if settings.docs_on else None,
     )
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Same 422 body as FastAPI's default, but any non-finite float in the reported input (e.g. a client that
+        # sent 1e309, which parses to inf) is rendered as text first. Starlette serializes with allow_nan=False,
+        # so an un-sanitized inf/nan would raise during render and the client would get a 500 instead of a 422.
+        def finite(obj: Any) -> Any:
+            if isinstance(obj, float):
+                return obj if math.isfinite(obj) else repr(obj)
+            if isinstance(obj, dict):
+                return {k: finite(v) for k, v in obj.items()}
+            if isinstance(obj, (list, tuple)):
+                return [finite(v) for v in obj]
+            return obj
+
+        return JSONResponse(status_code=422, content={"detail": finite(jsonable_encoder(exc.errors()))})
+
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
     if settings.cors_origin_list:  # off by default: the gateway is for servers; a browser app needs its origin listed
         app.add_middleware(
