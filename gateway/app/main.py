@@ -15,6 +15,8 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 from starlette.middleware.cors import CORSMiddleware
@@ -328,6 +330,20 @@ def create_app(
         redoc_url="/redoc" if settings.docs_on else None,
         openapi_url="/openapi.json" if settings.docs_on else None,
     )
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's default 422 echoes the rejected input, which can itself be impossible to render (inf/nan, an
+        # unpaired surrogate, very deep nesting) and would turn the 422 into a 500. Such an input is left out.
+        detail = []
+        for err in exc.errors():
+            try:
+                item = jsonable_encoder(err)
+                json.dumps(item, ensure_ascii=False, allow_nan=False).encode()
+            except (ValueError, RecursionError):
+                item = {"type": err["type"], "loc": list(err["loc"]), "msg": err["msg"]}
+            detail.append(item)
+        return JSONResponse(status_code=422, content={"detail": detail})
+
     app.add_middleware(BodyLimitMiddleware, max_bytes=settings.max_request_bytes)
     if settings.cors_origin_list:  # off by default: the gateway is for servers; a browser app needs its origin listed
         app.add_middleware(
